@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getAdminClient } from "@/lib/supabase/admin";
 import { slackPost } from "@/lib/notify";
+import { autoAdvanceStep, logStepEvent, DEAL_STEP } from "@/lib/deals/step";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -32,8 +33,9 @@ export async function POST(req: NextRequest) {
   // 우리(81degree)측 최종 입금 확인(통장 확인) → 프로젝트 마무리(step=완료)
   if (kind === "confirm") {
     const now = new Date().toISOString();
-    await admin.from("deals").update({ payment_confirmed: true, payment_confirmed_at: now, payment_confirmed_by: author || "81degree", step: 8 }).eq("id", deal.id);
-    try { await admin.from("deal_step_events").insert({ deal_id: deal.id, step: 8, at: now }); } catch { /* noop */ }
+    const { data: cur } = await admin.from("deals").select("step").eq("id", deal.id).maybeSingle();
+    await admin.from("deals").update({ payment_confirmed: true, payment_confirmed_at: now, payment_confirmed_by: author || "81degree", step: DEAL_STEP.DONE }).eq("id", deal.id);
+    await logStepEvent(admin, deal.id, DEAL_STEP.DONE, `manual:payment_confirm (${cur?.step ?? "?"}→${DEAL_STEP.DONE})`, now);
     const notifyC = `🏁 *입금 최종 확인 완료 — 프로젝트 마무리* (81degree${author ? ` ${author}` : ""})`;
     await notifyThread(admin, deal, notifyC, [ACCOUNTING_CHANNEL]);
     return NextResponse.json({ ok: true });
@@ -58,6 +60,7 @@ export async function POST(req: NextRequest) {
   if (kind === "invoice") {
     if (!fileUrl) return NextResponse.json({ error: "청구서 파일이 필요해요" }, { status: 400 });
     await admin.from("deals").update({ invoice_url: fileUrl, invoice_name: fileName, invoice_at: now }).eq("id", deal.id);
+    await autoAdvanceStep(admin, deal.id, DEAL_STEP.INVOICE, "invoice_upload"); // → 6 청구서 발행(앞으로만)
     notify = `🧾 *청구서 업로드* (${author || "81degree"})\n${fileName}\n🔗 ${fileUrl}`;
   } else {
     // payment: 입금일 + 송금확인증(선택)
@@ -67,6 +70,7 @@ export async function POST(req: NextRequest) {
     if (paidOn) patch.paid_on = paidOn;
     if (fileUrl) { patch.remittance_url = fileUrl; patch.remittance_name = fileName; patch.remittance_at = now; }
     await admin.from("deals").update(patch).eq("id", deal.id);
+    await autoAdvanceStep(admin, deal.id, DEAL_STEP.PAYMENT, "payment_register"); // → 7 입금 확인(앞으로만)
     notify = `💴 *입금 확인* (의뢰사 ${author || ""})${paidOn ? `\n입금일: ${paidOn}` : ""}${fileUrl ? `\n송금확인증: ${fileName}\n🔗 ${fileUrl}` : ""}`;
   }
 

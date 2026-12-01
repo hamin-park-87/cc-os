@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getAdminClient } from "@/lib/supabase/admin";
 import { slackPost } from "@/lib/notify";
+import { autoAdvanceStep, DEAL_STEP } from "@/lib/deals/step";
 
 export const dynamic = "force-dynamic";
 const PR_CHANNEL = process.env.PR_SLACK_CHANNEL || "C0BT56NHA5D"; // #cc_pr_gmail
@@ -37,6 +38,8 @@ export async function POST(req: NextRequest) {
     .insert({ deal_id: deal.id, role, kind, author: author || ROLE_LABEL[role], body: body || null, url: urlOk || null, edit_key: editKey, parent_id: parentId })
     .select("id, role, author, kind, body, url, created_at").single();
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+  // 1차 완성본(초안 링크) 등록 → 5 제작·업로드(앞으로만)
+  if (kind === "draft") await autoAdvanceStep(admin, deal.id, DEAL_STEP.PRODUCTION, "draft_upload");
 
   // Slack 알림 — 안건별 루트 메시지(【의뢰사】PR-0XX) 아래 스레드로 누적
   try {

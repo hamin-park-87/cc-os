@@ -2,6 +2,7 @@
 import { getSupabase, supabaseConfigured } from "@/lib/supabase/client";
 import type { Brand, BrandProduct, Creator, Deal, Content, SecondaryReq } from "@/lib/types";
 import type { SecondaryScope, SecondaryStatus } from "@/lib/types";
+import { autoAdvanceStep, logStepEvent, manualSource, type StepTrigger } from "@/lib/deals/step";
 
 // supabase 모드일 때만 실제 DB 쓰기. mock 모드면 no-op(메모리 변경은 호출부에서 처리).
 export const isDb = () =>
@@ -175,7 +176,9 @@ async function nextPrSeq(sb: any): Promise<number> {
   const { data } = await sb.from("deals").select("pr_seq").not("pr_seq", "is", null).order("pr_seq", { ascending: false }).limit(1).maybeSingle();
   return (data?.pr_seq ?? 0) + 1;
 }
-export async function saveDeal(d: Deal, isNew: boolean, creators: Creator[]): Promise<Deal> {
+// keepStep=true: 기존 안건 저장 시 단계(step)는 건드리지 않음 — 편집 창이 열린 사이 자동으로 앞당겨진 단계를
+// 예전 값으로 덮어써 뒤로 돌아가는 것을 막기 위함(관리자가 단계를 직접 바꾼 경우에만 false).
+export async function saveDeal(d: Deal, isNew: boolean, creators: Creator[], keepStep = false): Promise<Deal> {
   if (!isDb()) return d;
   const sb = getSupabase();
   const creatorId = creators.find((c) => c.name === d.creatorName)?.id ?? null;
@@ -187,19 +190,33 @@ export async function saveDeal(d: Deal, isNew: boolean, creators: Creator[]): Pr
     if (error) throw error;
     return { ...d, id: data.id, registeredBy, prSeq };
   }
-  const { error } = await sb.from("deals").update(dealRow(d, creatorId)).eq("id", d.id);
+  const row: Record<string, unknown> = dealRow(d, creatorId);
+  if (keepStep) delete row.step;
+  const { error } = await sb.from("deals").update(row).eq("id", d.id);
   if (error) throw error;
   return d;
 }
 export async function deleteDeal(id: string) {
   if (!isDb()) return; const { error } = await getSupabase().from("deals").delete().eq("id", id); if (error) throw error;
 }
-export async function setDealStep(id: string, step: number) {
+// 관리자 수동 단계 변경(“다음 →” 버튼). from = 바꾸기 전 단계(이력 표시용)
+export async function setDealStep(id: string, step: number, from?: number | null) {
   if (!isDb()) return;
   const sb = getSupabase();
   const { error } = await sb.from("deals").update({ step }).eq("id", id); if (error) throw error;
   // 단계 도달 일자 기록(진행 이력) — 실패해도 무시
-  try { await sb.from("deal_step_events").insert({ deal_id: id, step }); } catch { /* noop */ }
+  await logStepEvent(sb, id, step, manualSource(from ?? null, step));
+}
+// 관리자 편집 창에서 단계를 직접 바꾼 경우 — 단계 값은 saveDeal이 저장, 여기선 이력만 기록
+export async function logManualDealStep(id: string, from: number | null, to: number) {
+  if (!isDb()) return;
+  await logStepEvent(getSupabase(), id, to, manualSource(from, to));
+}
+// 확실한 신호(청구서·입금일·콘텐츠 URL)로 단계 자동 이동 — 앞으로만. 바뀐 뒤 단계를 반환(안 바뀌면 null)
+export async function autoAdvanceDealStep(id: string, target: number, trigger: StepTrigger): Promise<number | null> {
+  if (!isDb()) return null;
+  const r = await autoAdvanceStep(getSupabase(), id, target, trigger);
+  return r.changed ? r.to : null;
 }
 
 // PR 안건 완료 콘텐츠 URL → contents 생성/링크 (아카이브에 노출)
