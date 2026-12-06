@@ -8,14 +8,25 @@ export const dynamic = "force-dynamic";
 const LIST_COLS = ["id", "pr_seq", "title", "client", "brand", "creator_id", "manager", "step", "due_date", "upload_date", "received_date", "created_at", ...SYNC_COLS].join(", ");
 const MAX_BATCH = 100;
 
-// GET: 진행 중(단계 8 "CC 입금 완료" 전) PR 안건 목록
+// GET: 진행 중(단계 8 "CC 입금 완료" 전, 드랍 제외) PR 안건 목록
+// ?includeDropped=1 이면 드랍된 안건도 함께 (되돌리기 대상 찾기용, dropped=true 로 표시)
 export async function GET(req: NextRequest) {
   const denied = checkSyncAuth(req);
   if (denied) return denied;
   const sb = syncDb();
   if (!sb) return noDbResponse();
+  const includeDropped = req.nextUrl.searchParams.get("includeDropped") === "1";
 
-  const { data, error } = await sb.from("deals").select(LIST_COLS).lt("step", STEP_NAMES.length - 1).order("pr_seq", { ascending: true, nullsFirst: false });
+  const query = (cols: string, onlyActive: boolean) => {
+    let q = sb.from("deals").select(cols).lt("step", STEP_NAMES.length - 1);
+    if (onlyActive) q = q.is("dropped_at", null);
+    return q.order("pr_seq", { ascending: true, nullsFirst: false });
+  };
+  let { data, error } = await query(LIST_COLS + ", dropped_at, dropped_reason", !includeDropped);
+  // 드랍 칸이 아직 없으면(deal_drop.sql 실행 전) 기존대로 조회
+  if (error && isMissingSchema(error) && /dropped_/.test(error.message || "")) {
+    ({ data, error } = await query(LIST_COLS, false));
+  }
   if (error) return isMissingSchema(error) ? needDbResponse() : NextResponse.json({ error: error.message }, { status: 500 });
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const rows = (data ?? []) as any[];
@@ -36,11 +47,14 @@ export async function GET(req: NextRequest) {
     lastActivityAt: d.last_activity_at, gmailThreadUrl: d.gmail_thread_url, slackThreadUrl: d.slack_thread_url,
     needsCheck: d.needs_check, needsCheckReason: d.needs_check_reason,
     dueDate: d.due_date, uploadDate: d.upload_date, receivedDate: d.received_date, createdAt: d.created_at,
+    ...(includeDropped ? { dropped: !!d.dropped_at, droppedAt: d.dropped_at ?? null, droppedReason: d.dropped_reason ?? null } : {}),
   }));
   return NextResponse.json({ ok: true, count: deals.length, deals });
 }
 
-// POST: 여러 안건 한 번에 갱신 { updates: [{ id 또는 prNo, step?, stepBackReason?, nextAction?, ... }] }
+// POST: 여러 안건 한 번에 갱신 { updates: [{ id 또는 prNo, step?, stepBackReason?, nextAction?, ..., drop?, dropReason? }] }
+//   드랍: { prNo: "PR-012", drop: true, dropReason: "의뢰사 취소" }  (이유 없으면 거절)
+//   되돌리기: { prNo: "PR-012", drop: false, dropReason: "재개 연락 옴" }  (이유는 선택)
 export async function POST(req: NextRequest) {
   const denied = checkSyncAuth(req);
   if (denied) return denied;

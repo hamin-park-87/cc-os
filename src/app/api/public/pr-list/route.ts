@@ -25,10 +25,18 @@ export async function GET(req: NextRequest) {
   // 전체 안건(페이지네이션)
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   let deals: any[] = [];
+  const COLS = "pr_seq, client, title, creator_id, type, fee, tax, fee_agreed, step, upload_date, invoice_at, paid_on, payment_confirmed, share_token";
+  let withDrop = true; // 드랍 칸(deal_drop.sql)이 아직 없으면 false 로 바꿔 기존대로 조회
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const page = (cols: string, from: number): Promise<{ data: any[] | null; error: { message: string } | null }> =>
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    (admin.from("deals") as any).select(cols).order("pr_seq", { ascending: true }).range(from, from + 999);
   for (let from = 0; ; from += 1000) {
-    const { data, error } = await admin.from("deals")
-      .select("pr_seq, client, title, creator_id, type, fee, tax, fee_agreed, step, upload_date, invoice_at, paid_on, payment_confirmed, share_token")
-      .order("pr_seq", { ascending: true }).range(from, from + 999);
+    let { data, error } = await page(withDrop ? COLS + ", dropped_at, dropped_reason" : COLS, from);
+    if (error && withDrop && /dropped_/.test(error.message || "")) {
+      withDrop = false;
+      ({ data, error } = await page(COLS, from));
+    }
     if (error) return NextResponse.json({ error: error.message }, { status: 500 });
     deals = deals.concat(data || []);
     if (!data || data.length < 1000) break;
@@ -39,7 +47,8 @@ export async function GET(req: NextRequest) {
     : { data: [] };
   const nm: Record<string, string> = Object.fromEntries((crs || []).map((c: { id: string; name: string }) => [c.id, c.name]));
 
-  const header = ["PR번호", "의뢰사 依頼社", "안건 案件", "크리에이터 CC", "금액 金額(¥)", "소비세 消費税(¥)", "합의 合意", "진행단계 ステータス", "청구서발행일 請求書発行日", "입금예정·입금일 入金予定/入金日", "입금확인 入金確認", "채널 チャネル", "대시보드 ダッシュボード"];
+  const header = ["PR번호", "의뢰사 依頼社", "안건 案件", "크리에이터 CC", "금액 金額(¥)", "소비세 消費税(¥)", "합의 合意", "진행단계 ステータス", "청구서발행일 請求書発行日", "입금예정·입금일 入金予定/入金日", "입금확인 入金確認", "채널 チャネル", "대시보드 ダッシュボード", "드랍 見送り"];
+  // 드랍 칸은 기존 칸 순서를 바꾸지 않도록 맨 끝에 추가 (예: "드랍 2026-12-06: 의뢰사 취소", 진행 중이면 빈 칸)
   const rows = deals.map((d) => {
     const pr = d.pr_seq ? "PR-" + String(d.pr_seq).padStart(3, "0") : "";
     const est = (!d.paid_on && d.upload_date) ? estPayDate(d.upload_date) + " (예정)" : "";
@@ -57,6 +66,7 @@ export async function GET(req: NextRequest) {
       d.payment_confirmed ? "입금완료" : "",
       d.type === "ahchannel" ? "ah!channel" : "CC",
       BASE + d.share_token,
+      d.dropped_at ? `드랍 ${String(d.dropped_at).slice(0, 10)}${d.dropped_reason ? ": " + d.dropped_reason : ""}` : "",
     ];
   });
 

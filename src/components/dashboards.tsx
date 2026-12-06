@@ -8,7 +8,7 @@ import { Spark, MiniSpark, Donut, Bars } from "./charts";
 import { fmt, kfmt, yen, engRate, monthOf, contentMonth, CREATOR_STATUS_LABEL, registerCreatorCodes, withCode, creatorCode, localDT, canonicalIgUrl } from "@/lib/format";
 import { UNIT_PRICE, ALL_BRANDS, BRAND_COLOR, accounts as ACCOUNTS } from "@/lib/data/seed";
 import { supabaseConfigured, getSupabase } from "@/lib/supabase/client";
-import { saveCreator, deleteCreator, patchCreator, setCreatorDormant, saveDeal, deleteDeal, setDealStep, setAssignment, createDealContent, saveBrand, deleteBrand, getBrandProducts, addBrandProduct, deleteBrandProduct, getProductAssignments, setProductAssignment, getSecondaryRequests, createSecondaryRequest, setSecondaryStatus, setSecondaryAdCode, setCreatorConsent, tagContentBrand, getAccounts, type AccountRow, setBrandMonthly, createPlannedContent, updateContentSchedule, updateDealSchedule, deleteContent, uploadAttachment, patchContentFields, getOrientSheets, addOrientSheet, deleteOrientSheet, getFeedback, getFeedbackFull, saveFeedback, type FeedbackAttachment, bulkShip, getAccountSeries, getAudience, exportDealsXlsx, getDealShareUrl, logManualDealStep, autoAdvanceDealStep } from "@/lib/data/writes";
+import { saveCreator, deleteCreator, patchCreator, setCreatorDormant, saveDeal, deleteDeal, setDealStep, setAssignment, createDealContent, saveBrand, deleteBrand, getBrandProducts, addBrandProduct, deleteBrandProduct, getProductAssignments, setProductAssignment, getSecondaryRequests, createSecondaryRequest, setSecondaryStatus, setSecondaryAdCode, setCreatorConsent, tagContentBrand, getAccounts, type AccountRow, setBrandMonthly, createPlannedContent, updateContentSchedule, updateDealSchedule, deleteContent, uploadAttachment, patchContentFields, getOrientSheets, addOrientSheet, deleteOrientSheet, getFeedback, getFeedbackFull, saveFeedback, type FeedbackAttachment, bulkShip, getAccountSeries, getAudience, exportDealsXlsx, getDealShareUrl, logManualDealStep, autoAdvanceDealStep, setDealDropped } from "@/lib/data/writes";
 import { DEAL_STEP, type StepTrigger } from "@/lib/deals/step";
 import type { SecondaryReq, SecondaryScope, OrientSheet, Client } from "@/lib/types";
 import { getClients, saveClient, deleteClient } from "@/lib/data/writes";
@@ -159,7 +159,7 @@ export function AdminView({ pane, d, month, email, onNav }: { pane: string; d: B
         <div className="grid-kpi">
           <Kpi lab={T("전체 이행률")} val={totQ ? Math.round(totDone / totQ * 100) : 0} unit="%" />
           <Kpi lab={T("활성 크리에이터")} val={active} unit={T("명")} />
-          <Kpi lab={T("진행 PR 안건")} val={d.deals.length} unit={T("건")} />
+          <Kpi lab={T("진행 PR 안건")} val={d.deals.filter((x) => !x.droppedAt && x.step < 8).length} unit={T("건")} />
           <Kpi lab={T("연동 이슈")} val={issues} unit={T("계정")} />
         </div>
         <div className="sec-h"><h2>{T("이행률 매트릭스")}</h2><span className="hint">{T("완료 / 배정")}</span></div>
@@ -1503,6 +1503,7 @@ function ScheduleEditor({ d, creatorName, brandName, readonly, includeDeals, mon
   // 2) 외부 PR 안건 (deals) — 관리자·크리에이터 화면만 (브랜드에는 미노출)
   if (includeDeals) {
     for (const dl of d.deals) {
+      if (dl.droppedAt) continue; // 見送り/드랍 안건은 일정에서 제외
       if (creatorName && dl.creatorName !== creatorName) continue;
       const linked = dl.contentId ? byId.get(dl.contentId) : undefined;
       const up = !!(dl.contentId) || (dl.step >= 5 && !!dl.uploadDate);
@@ -2284,7 +2285,7 @@ export function computeRisks(d: Bundle): RiskItem[] {
     if (assigned < b.monthlyQuota) risks.push({ level: "warning", t: `${b.name} — ${+todayMonth.slice(5)}${T("월 배정 미달")} (${assigned}/${b.monthlyQuota})`, s: `${b.monthlyQuota - assigned}${T("건 미배정. 배정 관리에서 채워주세요.")}` });
   }
   // 5) 납기 임박·경과 PR 안건
-  for (const dl of d.deals) { if (dl.step >= 5) continue; const du = daysUntil(dl.dueDate); if (du != null && du <= 3) risks.push({ level: du < 0 ? "critical" : "warning", t: `${dl.title} · ${withCode(dl.creatorName)} — ${T("납기")} ${du < 0 ? T("경과") : `D-${du}`}`, s: `${dl.client} · ${T("현재 단계:")} ${DEAL_STEPS[dl.step]}` }); }
+  for (const dl of d.deals) { if (dl.step >= 5 || dl.droppedAt) continue; const du = daysUntil(dl.dueDate); if (du != null && du <= 3) risks.push({ level: du < 0 ? "critical" : "warning", t: `${dl.title} · ${withCode(dl.creatorName)} — ${T("납기")} ${du < 0 ? T("경과") : `D-${du}`}`, s: `${dl.client} · ${T("현재 단계:")} ${DEAL_STEPS[dl.step]}` }); }
   const order = { critical: 0, warning: 1, info: 2 };
   return risks.sort((a, b) => order[a.level] - order[b.level]);
 }
@@ -2362,16 +2363,50 @@ export function DealList({ deals, contents, readonly, creators, channel = "cc" }
   const mobile = useIsMobile();
   const effView = mobile ? "card" : view; // 모바일에서는 카드뷰 강제(표 가로 잘림 방지)
   const [sel, setSel] = useState<Set<string>>(new Set());
+  const [showDropped, setShowDropped] = useState(false); // 「드랍 포함 보기」
+  const [busyDrop, setBusyDrop] = useState<string | null>(null);
   const STEPS = DEAL_STEPS;
+  // 見送り/드랍 안건은 기본 목록·숫자에서 빼고, 「드랍 포함 보기」를 켰을 때만 흐리게 보여줌
+  const droppedCount = deals.filter((d) => d.droppedAt).length;
+  const base = showDropped ? deals : deals.filter((d) => !d.droppedAt);
+  async function dropDeal(dl: Deal) {
+    const r = window.prompt(`${prNo(dl)} ${dl.title}\n${T("드랍(見送り) 이유를 짧게 적어 주세요. (필수)")}\n${T("예: 의뢰사 취소, 연락 두절, 조건 불일치")}`, "");
+    if (r === null) return; // 취소
+    const reason = r.trim();
+    if (!reason) { alert(T("드랍 이유를 입력해야 드랍할 수 있어요.")); return; }
+    setBusyDrop(dl.id);
+    try {
+      const res = await setDealDropped(dl.id, true, reason);
+      dl.droppedAt = res.droppedAt; dl.droppedReason = res.droppedReason;
+      setSel((s) => { const n = new Set(s); n.delete(dl.id); return n; });
+    } catch (e) { alert(T("드랍 실패: ") + (e as Error).message); }
+    finally { setBusyDrop(null); setTick((t) => t + 1); }
+  }
+  async function undropDeal(dl: Deal) {
+    const r = window.prompt(`${prNo(dl)} ${dl.title}\n${T("진행 중으로 되돌릴까요? 되돌리는 이유가 있으면 적어 주세요. (선택)")}`, "");
+    if (r === null) return; // 취소
+    setBusyDrop(dl.id);
+    try {
+      const res = await setDealDropped(dl.id, false, r.trim());
+      dl.droppedAt = res.droppedAt; dl.droppedReason = res.droppedReason;
+    } catch (e) { alert(T("되돌리기 실패: ") + (e as Error).message); }
+    finally { setBusyDrop(null); setTick((t) => t + 1); }
+  }
+  const DroppedBadge = ({ dl }: { dl: Deal }) => dl.droppedAt
+    ? <span className="chip" title={`${T("드랍 이유")}: ${dl.droppedReason ?? "—"} (${ymd(dl.droppedAt.slice(0, 10))})`} style={{ flex: "none", color: "var(--critical)", fontWeight: 700 }}>{T("드랍")}</span>
+    : null;
+  const DropBtn = ({ dl }: { dl: Deal }) => dl.droppedAt
+    ? <button className="btn sm" disabled={busyDrop === dl.id} onClick={() => undropDeal(dl)}>↩ {T("되돌리기")}</button>
+    : <button className="btn sm" disabled={busyDrop === dl.id} style={{ color: "var(--muted)" }} onClick={() => dropDeal(dl)} title={T("삭제하지 않고 진행 중 목록에서 빼요")}>{T("見送り/드랍")}</button>;
   const recvDate = (d: Deal) => d.receivedDate || d.createdAt || "";
   const dueDateOf = (d: Deal) => d.dueDate || d.uploadDate || "";
   const dealDate = (d: Deal) => d.uploadDate || d.dueDate || "";
   const dealMonth = (d: Deal) => dealDate(d).slice(0, 7);
   const isDone = (d: Deal) => !!d.contentId || (d.step >= 5 && !!d.uploadDate); // 콘텐츠 업로드 완료
-  const managers = [...new Set(deals.map((d) => d.manager).filter(Boolean))] as string[];
-  const dealCreators = [...new Set(deals.map((d) => d.creatorName))];
-  const months = [...new Set(deals.map(dealMonth).filter(Boolean))].sort().reverse();
-  let list = deals.filter((d) =>
+  const managers = [...new Set(base.map((d) => d.manager).filter(Boolean))] as string[];
+  const dealCreators = [...new Set(base.map((d) => d.creatorName))];
+  const months = [...new Set(base.map(dealMonth).filter(Boolean))].sort().reverse();
+  let list = base.filter((d) =>
     (fStep === "" || d.step === +fStep) && (!fManager || d.manager === fManager) && (!fCreator || d.creatorName === fCreator) &&
     (!fMonth || dealMonth(d) === fMonth) &&
     (!q || d.title.toLowerCase().includes(q.toLowerCase()) || d.client.toLowerCase().includes(q.toLowerCase())));
@@ -2393,10 +2428,10 @@ export function DealList({ deals, contents, readonly, creators, channel = "cc" }
     ? <a className="btn sm" href={`/pr/${dl.shareToken}`} target="_blank" rel="noreferrer" title={T("의뢰사 공유 대시보드")}>🔗 {T("대시보드")}</a>
     : (!readonly ? <button className="btn sm" onClick={() => shareOpen(dl)} title={T("의뢰사 공유 대시보드")}>🔗 {T("대시보드")}</button> : <span style={{ color: "var(--faint)", fontSize: 11 }}>—</span>);
   // 단계별 요약
-  const counts = STEPS.map((_, i) => deals.filter((d) => d.step === i).length);
+  const counts = STEPS.map((_, i) => base.filter((d) => d.step === i).length);
   // 납기 지연/임박 감지 (업로드 전 step<5 & 납기일 기준)
   const dueDays = (dl: Deal) => dl.dueDate ? Math.round((new Date(dl.dueDate).getTime() - Date.now()) / 86400000) : null;
-  const atRisk = deals.filter((dl) => dl.step < 5 && dueDays(dl) != null && (dueDays(dl) as number) <= 3)
+  const atRisk = deals.filter((dl) => dl.step < 5 && !dl.droppedAt && dueDays(dl) != null && (dueDays(dl) as number) <= 3)
     .sort((a, b) => (dueDays(a) as number) - (dueDays(b) as number));
   const toggle = (id: string) => setSel((s) => { const n = new Set(s); n.has(id) ? n.delete(id) : n.add(id); return n; });
   const allChecked = list.length > 0 && list.every((dl) => sel.has(dl.id));
@@ -2426,7 +2461,7 @@ export function DealList({ deals, contents, readonly, creators, channel = "cc" }
       </div>}
       {!readonly && (
         <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 14 }}>
-          <button className={`chip ${fStep === "" ? "p-acc" : ""}`} style={{ cursor: "pointer", border: 0 }} onClick={() => setFStep("")}>{T("전체")} {deals.length}</button>
+          <button className={`chip ${fStep === "" ? "p-acc" : ""}`} style={{ cursor: "pointer", border: 0 }} onClick={() => setFStep("")}>{T("전체")} {base.length}</button>
           {STEPS.map((s, i) => (
             <button key={i} className={`chip ${fStep === String(i) ? "p-acc" : ""}`} style={{ cursor: "pointer", border: 0 }} onClick={() => setFStep(fStep === String(i) ? "" : String(i))}>{s} {counts[i]}</button>
           ))}
@@ -2445,6 +2480,9 @@ export function DealList({ deals, contents, readonly, creators, channel = "cc" }
             <option value="step">{T("진행 단계순")}</option>
           </select>
           <input placeholder={T("안건·의뢰사 검색")} value={q} onChange={(e) => setQ(e.target.value)} />
+          <label style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12.5, color: "var(--muted)", whiteSpace: "nowrap", cursor: "pointer" }}>
+            <input type="checkbox" checked={showDropped} onChange={(e) => setShowDropped(e.target.checked)} /> {T("드랍 포함 보기")} ({droppedCount})
+          </label>
           <span className="count">{list.length}{T("건")}</span>
         </div>
       )}
@@ -2455,13 +2493,14 @@ export function DealList({ deals, contents, readonly, creators, channel = "cc" }
           <th>{T("번호")}</th><th>{T("인입일")}</th><th>{T("납기")}</th><th>{T("안건")}</th><th>{T("의뢰사")}</th><th>{T("크리에이터")}</th><th>{T("담당")}</th><th>{T("단계")}</th><th>{T("PR 비용")}</th><th>{T("대시보드")}</th>{!readonly && <th></th>}
         </tr></thead><tbody>
           {list.map((dl) => (
-            <tr key={dl.id} style={!readonly && sel.has(dl.id) ? { background: "var(--accent-weak)" } : undefined}>
+            <tr key={dl.id} style={{ ...(!readonly && sel.has(dl.id) ? { background: "var(--accent-weak)" } : {}), ...(dl.droppedAt ? { opacity: 0.5 } : {}) }}>
               {!readonly && <td><input type="checkbox" checked={sel.has(dl.id)} onChange={() => toggle(dl.id)} aria-label={`${dl.title} ${T("선택")}`} /></td>}
               <td className="num" style={{ color: "var(--faint)", whiteSpace: "nowrap", fontWeight: 600 }}>{prNo(dl)}</td>
               <td className="num" style={{ color: "var(--muted)", whiteSpace: "nowrap" }}>{ymd(dl.receivedDate)}</td>
               <td className="num" style={{ color: "var(--muted)", whiteSpace: "nowrap" }}>{ymd(dl.dueDate)}</td>
               <td style={{ maxWidth: 340, cursor: readonly ? "default" : "pointer" }} onClick={() => !readonly && setEdit(dl)} title={dl.title}>
                 <div style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0 }}>
+                  <DroppedBadge dl={dl} />
                   {isDone(dl) && <span className="pill p-ok" style={{ fontSize: 10, flex: "none" }}><span className="d" />{T("완료")}</span>}
                   <b style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", minWidth: 0 }}>{dl.title}</b>
                   <span className={`chip ${dl.type === "ahchannel" ? "p-acc" : ""}`} style={{ flex: "none" }}>{dl.type === "ahchannel" ? "ah!channel" : T("개별")}</span>
@@ -2474,8 +2513,9 @@ export function DealList({ deals, contents, readonly, creators, channel = "cc" }
               <td className="num">{yen(dl.fee)}</td>
               <td style={{ whiteSpace: "nowrap" }}><DashBtn dl={dl} /></td>
               {!readonly && <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
-                {dl.step < 8 && <button className="btn sm" style={{ marginRight: 6 }} onClick={() => { dl.step++; setTick((t) => t + 1); setDealStep(dl.id, dl.step, dl.step - 1).catch(() => { }); }}>{T("다음")} →</button>}
-                <button className="btn sm" onClick={() => setEdit(dl)}>{T("수정")}</button>
+                {dl.step < 8 && !dl.droppedAt && <button className="btn sm" style={{ marginRight: 6 }} onClick={() => { dl.step++; setTick((t) => t + 1); setDealStep(dl.id, dl.step, dl.step - 1).catch(() => { }); }}>{T("다음")} →</button>}
+                <button className="btn sm" style={{ marginRight: 6 }} onClick={() => setEdit(dl)}>{T("수정")}</button>
+                <DropBtn dl={dl} />
               </td>}
             </tr>
           ))}
@@ -2485,17 +2525,18 @@ export function DealList({ deals, contents, readonly, creators, channel = "cc" }
       {list.map((dl) => {
         const ct = dl.contentId ? contents.find((c) => c.id === dl.contentId) : null;
         return (
-          <div key={dl.id} className="srow" style={{ marginBottom: 0 }}>
+          <div key={dl.id} className="srow" style={{ marginBottom: 0, ...(dl.droppedAt ? { opacity: 0.55 } : {}) }}>
             {!readonly && <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12, color: "var(--faint)", marginBottom: 6 }}>
               <input type="checkbox" checked={sel.has(dl.id)} onChange={() => toggle(dl.id)} /> {T("선택")}</label>}
             <div className="hd">
               <Avatar name={dl.client} size={36} radius={9} />
               <div style={{ flex: 1, minWidth: 0 }}>
-                <div style={{ fontWeight: 600, fontSize: 14 }}>{isDone(dl) && <span className="pill p-ok" style={{ fontSize: 10, marginRight: 6, verticalAlign: "middle" }}><span className="d" />{T("완료")}</span>}{dl.title} <span className={`chip ${dl.type === "ahchannel" ? "p-acc" : ""}`} style={{ marginLeft: 4 }}>{dl.type === "ahchannel" ? "ah!channel" : T("개별")}</span></div>
+                <div style={{ fontWeight: 600, fontSize: 14 }}>{dl.droppedAt && <span style={{ marginRight: 6, verticalAlign: "middle" }}><DroppedBadge dl={dl} /></span>}{isDone(dl) && <span className="pill p-ok" style={{ fontSize: 10, marginRight: 6, verticalAlign: "middle" }}><span className="d" />{T("완료")}</span>}{dl.title} <span className={`chip ${dl.type === "ahchannel" ? "p-acc" : ""}`} style={{ marginLeft: 4 }}>{dl.type === "ahchannel" ? "ah!channel" : T("개별")}</span></div>
                 <div style={{ color: "var(--faint)", fontSize: 12, marginTop: 2, display: "flex", alignItems: "center", gap: 4, flexWrap: "wrap" }}><b style={{ color: "var(--muted)" }}>{prNo(dl)}</b> · {T("인입")} {ymd(dl.receivedDate)} · {T("납기")} {ymd(dl.dueDate)} · {dl.client} · {withCode(dl.creatorName)} · {T("담당")} {dl.manager} · <RegBadge by={dl.registeredBy} /></div>
               </div>
               <span className={`pill ${dl.step >= 4 ? "p-ok" : "p-plan"}`}><span className="d" />{STEPS[dl.step]}</span>
             </div>
+            {dl.droppedAt && <div style={{ marginTop: 8, fontSize: 12.5, color: "var(--critical)" }}>{T("드랍 이유")}: {dl.droppedReason || "—"} <span style={{ color: "var(--faint)" }}>({ymd(dl.droppedAt.slice(0, 10))})</span></div>}
             {dl.brief && <div className="callout" style={{ background: "var(--surface-2)", marginTop: 12 }}><div><div className="t" style={{ fontSize: 12 }}>{T("요청 콘텐츠 브리핑")}</div><div className="s">{dl.brief}</div></div></div>}
             <div className="stepper">
               {STEPS.map((s, i) => { const cls = i < dl.step ? "done" : i === dl.step ? "now" : "";
@@ -2512,8 +2553,9 @@ export function DealList({ deals, contents, readonly, creators, channel = "cc" }
               <DashBtn dl={dl} />
               {!readonly && <>
                 {dl.step >= 4 && <button className="btn sm" onClick={() => setInvoice(dl)}>{T("청구서")}</button>}
-                {dl.step < 8 && <button className="btn acc sm" onClick={() => { dl.step++; setTick((t) => t + 1); setDealStep(dl.id, dl.step, dl.step - 1).catch(() => { }); }}>{T("다음 단계")} →</button>}
+                {dl.step < 8 && !dl.droppedAt && <button className="btn acc sm" onClick={() => { dl.step++; setTick((t) => t + 1); setDealStep(dl.id, dl.step, dl.step - 1).catch(() => { }); }}>{T("다음 단계")} →</button>}
                 <button className="btn sm" onClick={() => setEdit(dl)}>{T("수정")}</button>
+                <DropBtn dl={dl} />
               </>}
             </div>
           </div>
@@ -2793,7 +2835,7 @@ function ClientsTable({ d }: { d: Bundle }) {
   // 의뢰사별 PR 안건 수 (client 텍스트 부분일치)
   const dealCount = (name: string) => {
     const n = name.trim().toLowerCase(); if (!n) return 0;
-    return d.deals.filter((dl) => { const c = (dl.client || "").toLowerCase(); return c === n || c.includes(n) || n.includes(c); }).length;
+    return d.deals.filter((dl) => { if (dl.droppedAt) return false; const c = (dl.client || "").toLowerCase(); return c === n || c.includes(n) || n.includes(c); }).length;
   };
   const list = (rows ?? []).filter((c) => !q ||
     [c.name, c.contactPerson, c.email, c.domain].some((v) => (v || "").toLowerCase().includes(q.toLowerCase())));
@@ -3384,7 +3426,7 @@ export function CreatorView({ pane, d, scope, month = defaultMonth(), onNav }: {
   // 마감 임박/지연 리마인드 (인앱)
   const dU = (ds?: string | null) => ds ? Math.round((new Date(ds).getTime() - Date.now()) / 86400000) : null;
   const rem: { label: string; du: number }[] = [];
-  d.deals.filter((x) => x.creatorName === me && x.step < 5).forEach((x) => { const du = dU(x.dueDate); if (du != null && du <= 3) rem.push({ label: `PR ${x.title}`, du }); });
+  d.deals.filter((x) => x.creatorName === me && x.step < 5 && !x.droppedAt).forEach((x) => { const du = dU(x.dueDate); if (du != null && du <= 3) rem.push({ label: `PR ${x.title}`, du }); });
   mine.filter((c) => c.kind === "pr" && c.status === "planned").forEach((c) => { const du = dU(c.sched?.upload); if (du != null && du <= 3) rem.push({ label: c.product, du }); });
   rem.sort((a, b) => a.du - b.du);
   // 월말 기준 배정 미완료(미등록 포함) 경고 — 일정을 아직 안 잡은 물량도 잡아냄
@@ -3481,7 +3523,7 @@ export function CreatorView({ pane, d, scope, month = defaultMonth(), onNav }: {
       <ContentArchive contents={mine} showCreator={false} showBrand={false} compact limit={10} onMore={() => onNav?.("c-content")} />
     </>);
   }
-  if (pane === "c-deals") return <DealList deals={d.deals.filter((x) => x.creatorName === me)} contents={d.contents} readonly />;
+  if (pane === "c-deals") return <DealList deals={d.deals.filter((x) => x.creatorName === me && !x.droppedAt)} contents={d.contents} readonly />;
   if (pane === "c-revenue") return <CreatorSettlement d={d} me={me} secReqs={secReqs} />;
   if (pane === "c-content") return <ContentArchive contents={mine} showCreator={false} />;
   if (pane === "c-secondary") return <SecondaryView mode="creator" d={d} scope={me} />;
@@ -3950,7 +3992,7 @@ function CreatorTodo({ d, me, month = defaultMonth(), initialView = "list" }: { 
     for (const s of SCHED_STAGES) { const dt = c.sched?.[s.k as keyof ContentSched]; if (dt) calEvents.push({ date: String(dt).slice(0, 10), label: `${b} ${T(s.label)}`, kind: s.k }); }
   }
   for (const dl of d.deals) {
-    if (dl.creatorName !== me) continue;
+    if (dl.creatorName !== me || dl.droppedAt) continue;
     const sc = (dl.sched ?? {}) as Record<string, string>;
     for (const s of SCHED_STAGES) { const dt = sc[s.k] || (s.k === "upload" ? dl.uploadDate : null); if (dt) calEvents.push({ date: String(dt).slice(0, 10), label: `PR ${dl.title}`, kind: s.k === "upload" ? "deal" : s.k }); }
   }
