@@ -8,7 +8,8 @@ import { Spark, MiniSpark, Donut, Bars } from "./charts";
 import { fmt, kfmt, yen, engRate, monthOf, contentMonth, CREATOR_STATUS_LABEL, registerCreatorCodes, withCode, creatorCode, localDT, canonicalIgUrl } from "@/lib/format";
 import { UNIT_PRICE, ALL_BRANDS, BRAND_COLOR, accounts as ACCOUNTS } from "@/lib/data/seed";
 import { supabaseConfigured, getSupabase } from "@/lib/supabase/client";
-import { saveCreator, deleteCreator, patchCreator, setCreatorDormant, saveDeal, deleteDeal, setDealStep, setAssignment, createDealContent, saveBrand, deleteBrand, getBrandProducts, addBrandProduct, deleteBrandProduct, getProductAssignments, setProductAssignment, getSecondaryRequests, createSecondaryRequest, setSecondaryStatus, setSecondaryAdCode, setCreatorConsent, tagContentBrand, getAccounts, type AccountRow, setBrandMonthly, createPlannedContent, updateContentSchedule, updateDealSchedule, deleteContent, uploadAttachment, patchContentFields, getOrientSheets, addOrientSheet, deleteOrientSheet, getFeedback, getFeedbackFull, saveFeedback, type FeedbackAttachment, bulkShip, getAccountSeries, getAudience, exportDealsXlsx, getDealShareUrl } from "@/lib/data/writes";
+import { saveCreator, deleteCreator, patchCreator, setCreatorDormant, saveDeal, deleteDeal, setDealStep, setAssignment, createDealContent, saveBrand, deleteBrand, getBrandProducts, addBrandProduct, deleteBrandProduct, getProductAssignments, setProductAssignment, getSecondaryRequests, createSecondaryRequest, setSecondaryStatus, setSecondaryAdCode, setCreatorConsent, tagContentBrand, getAccounts, type AccountRow, setBrandMonthly, createPlannedContent, updateContentSchedule, updateDealSchedule, deleteContent, uploadAttachment, patchContentFields, getOrientSheets, addOrientSheet, deleteOrientSheet, getFeedback, getFeedbackFull, saveFeedback, type FeedbackAttachment, bulkShip, getAccountSeries, getAudience, exportDealsXlsx, getDealShareUrl, logManualDealStep, autoAdvanceDealStep } from "@/lib/data/writes";
+import { DEAL_STEP, type StepTrigger } from "@/lib/deals/step";
 import type { SecondaryReq, SecondaryScope, OrientSheet, Client } from "@/lib/types";
 import { getClients, saveClient, deleteClient } from "@/lib/data/writes";
 import { SECONDARY_SCOPE_LABEL } from "@/lib/types";
@@ -2473,7 +2474,7 @@ export function DealList({ deals, contents, readonly, creators, channel = "cc" }
               <td className="num">{yen(dl.fee)}</td>
               <td style={{ whiteSpace: "nowrap" }}><DashBtn dl={dl} /></td>
               {!readonly && <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
-                {dl.step < 8 && <button className="btn sm" style={{ marginRight: 6 }} onClick={() => { dl.step++; setTick((t) => t + 1); setDealStep(dl.id, dl.step).catch(() => { }); }}>{T("다음")} →</button>}
+                {dl.step < 8 && <button className="btn sm" style={{ marginRight: 6 }} onClick={() => { dl.step++; setTick((t) => t + 1); setDealStep(dl.id, dl.step, dl.step - 1).catch(() => { }); }}>{T("다음")} →</button>}
                 <button className="btn sm" onClick={() => setEdit(dl)}>{T("수정")}</button>
               </td>}
             </tr>
@@ -2511,7 +2512,7 @@ export function DealList({ deals, contents, readonly, creators, channel = "cc" }
               <DashBtn dl={dl} />
               {!readonly && <>
                 {dl.step >= 4 && <button className="btn sm" onClick={() => setInvoice(dl)}>{T("청구서")}</button>}
-                {dl.step < 8 && <button className="btn acc sm" onClick={() => { dl.step++; setTick((t) => t + 1); setDealStep(dl.id, dl.step).catch(() => { }); }}>{T("다음 단계")} →</button>}
+                {dl.step < 8 && <button className="btn acc sm" onClick={() => { dl.step++; setTick((t) => t + 1); setDealStep(dl.id, dl.step, dl.step - 1).catch(() => { }); }}>{T("다음 단계")} →</button>}
                 <button className="btn sm" onClick={() => setEdit(dl)}>{T("수정")}</button>
               </>}
             </div>
@@ -2601,9 +2602,17 @@ function DealEditModal({ deal, deals, contents, creators, onClose, onSaved, defa
   const up = (k: keyof Deal, v: unknown) => setF((s) => { const n = { ...s, [k]: v } as Deal; if (isNew) { try { localStorage.setItem(DRAFT_KEY, JSON.stringify(n)); } catch { /* noop */ } } return n; });
   async function save() {
     try {
+      // 저장 전 원래 값(자동 단계 이동은 "새로 입력/변경된 경우"에만)
+      const origStep = deal ? deal.step : null;
+      const origInvoice = deal?.invoiceFile ?? null;
+      const origPaid = deal?.paidDate ?? null;
+      const origPermalink = existingContent?.permalink ?? "";
+      const stepChanged = isNew ? f.step !== 0 : f.step !== origStep;
       let target: Deal;
-      if (deal) { const saved = await saveDeal(f, false, creators); Object.assign(deal, saved); target = deal; }
+      if (deal) { const saved = await saveDeal(f, false, creators, !stepChanged); Object.assign(deal, saved); target = deal; }
       else { const saved = await saveDeal(f, true, creators); deals.unshift(saved); target = saved; }
+      // 관리자가 단계를 직접 바꾼 경우 이력 기록
+      if (stepChanged) await logManualDealStep(target.id, origStep, f.step);
       // 완료 콘텐츠 URL 입력 시 콘텐츠 생성/링크 (공유토큰 제거해 정규 URL로 저장)
       const cleanUrl = canonicalIgUrl(contentUrl.trim());
       if (cleanUrl && !existingContent) {
@@ -2613,6 +2622,13 @@ function DealEditModal({ deal, deals, contents, creators, onClose, onSaved, defa
         existingContent.permalink = cleanUrl;
         await patchContentFields(existingContent.id, { permalink: cleanUrl });
       }
+      // 확실한 신호로 단계 자동 이동(앞으로만) — 여러 개면 가장 뒤 단계 하나로 이동(중간 단계 건너뜀도 그대로 기록)
+      const auto: [number, StepTrigger] | null =
+        f.paidDate && f.paidDate !== origPaid ? [DEAL_STEP.PAYMENT, "payment_register"]
+        : f.invoiceFile && f.invoiceFile !== origInvoice ? [DEAL_STEP.INVOICE, "invoice_upload"]
+        : cleanUrl && cleanUrl !== origPermalink ? [DEAL_STEP.PRODUCTION, "content_url"]
+        : null;
+      if (auto) { const to = await autoAdvanceDealStep(target.id, auto[0], auto[1]); if (to != null) target.step = to; }
       if (isNew) clearDraft();
       onSaved(); onClose();
     } catch (e) { alert(T("저장 실패: ") + (e as Error).message); }

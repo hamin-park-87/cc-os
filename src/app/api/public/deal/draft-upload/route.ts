@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getAdminClient } from "@/lib/supabase/admin";
 import { slackPost } from "@/lib/notify";
+import { autoAdvanceStep, DEAL_STEP } from "@/lib/deals/step";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -40,6 +41,7 @@ export async function POST(req: NextRequest) {
     .insert({ deal_id: deal.id, role: "creator", kind: "draft", author: author || "CC", body: note || f.name || null, url: fileUrl, status: "review", edit_key: editKey })
     .select("id").single();
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+  await autoAdvanceStep(admin, deal.id, DEAL_STEP.PRODUCTION, "draft_upload"); // → 5 제작·업로드(앞으로만)
 
   // Slack 알림
   try {
