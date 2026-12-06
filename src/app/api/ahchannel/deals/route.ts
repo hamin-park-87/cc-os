@@ -26,9 +26,14 @@ export async function GET(req: NextRequest) {
   const a = await auth(req);
   if ("error" in a) return NextResponse.json({ error: a.error }, { status: a.status });
   const { admin } = a;
-  const { data, error } = await admin.from("deals")
-    .select("id, pr_seq, title, client, step, fee, tax, due_date, upload_date, received_date, created_at, brief, share_token, invoice_url, paid_on, payment_confirmed")
-    .eq("type", "ahchannel").order("pr_seq", { ascending: false }).range(0, 999);
+  const COLS = "id, pr_seq, title, client, step, fee, tax, due_date, upload_date, received_date, created_at, brief, share_token, invoice_url, paid_on, payment_confirmed";
+  // 見送り/드랍된 안건은 에디터 화면에서 제외
+  let { data, error } = await admin.from("deals").select(COLS)
+    .eq("type", "ahchannel").is("dropped_at", null).order("pr_seq", { ascending: false }).range(0, 999);
+  if (error && /dropped_/.test(error.message || "")) { // deal_drop.sql 실행 전이면 기존대로
+    ({ data, error } = await admin.from("deals").select(COLS)
+      .eq("type", "ahchannel").order("pr_seq", { ascending: false }).range(0, 999));
+  }
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const deals = (data || []).map((d: any) => ({

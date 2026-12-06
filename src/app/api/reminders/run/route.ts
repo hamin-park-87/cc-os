@@ -19,11 +19,15 @@ export async function GET(req: NextRequest) {
   const dU = (ds?: string | null) => ds ? Math.round((new Date(ds).getTime() - now.getTime()) / 86400000) : null;
   const tag = (du: number) => du < 0 ? `⚠️ ${-du}일 지연` : du === 0 ? "🔴 오늘 마감" : `🟡 D-${du}`;
 
-  const [{ data: creators }, { data: deals }, { data: contents }] = await Promise.all([
+  const [{ data: creators }, dealRes, { data: contents }] = await Promise.all([
     admin.from("creators").select("id, name, email"),
-    admin.from("deals").select("title, client, creator_id, due_date, step, manager"),
+    admin.from("deals").select("title, client, creator_id, due_date, step, manager").is("dropped_at", null), // 見送り/드랍 안건 제외
     admin.from("contents").select("product, creator_id, status, sched, brand_id, kind, sample_status"),
   ]);
+  // 드랍 칸이 아직 없으면(deal_drop.sql 실행 전) 기존대로 전체 조회
+  const deals = dealRes.error && /dropped_/.test(dealRes.error.message || "")
+    ? (await admin.from("deals").select("title, client, creator_id, due_date, step, manager")).data
+    : dealRes.data;
   const cById = new Map((creators ?? []).map((c) => [c.id, c]));
 
   // 크리에이터별 위험 항목 수집 (납기 3일 이내 또는 경과)

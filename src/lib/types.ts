@@ -160,6 +160,8 @@ export interface Deal {
   paidDate?: string | null;     // 입금일
   invoiceFile?: string | null;  // 청구서 첨부 URL
   sched?: ContentSched;         // 제작 일정 (기획/촬영/편집/업로드)
+  droppedAt?: string | null;    // 見送り/드랍 시각 (비어 있으면 진행 중)
+  droppedReason?: string | null; // 드랍 이유
 }
 
 // 의뢰사(클라이언트) 마스터 — clients 테이블

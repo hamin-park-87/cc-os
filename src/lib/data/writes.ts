@@ -3,6 +3,7 @@ import { getSupabase, supabaseConfigured } from "@/lib/supabase/client";
 import type { Brand, BrandProduct, Creator, Deal, Content, SecondaryReq } from "@/lib/types";
 import type { SecondaryScope, SecondaryStatus } from "@/lib/types";
 import { autoAdvanceStep, logStepEvent, manualSource, type StepTrigger } from "@/lib/deals/step";
+import { applyDrop } from "@/lib/deals/drop";
 
 // supabase 모드일 때만 실제 DB 쓰기. mock 모드면 no-op(메모리 변경은 호출부에서 처리).
 export const isDb = () =>
@@ -198,6 +199,16 @@ export async function saveDeal(d: Deal, isNew: boolean, creators: Creator[], kee
 }
 export async function deleteDeal(id: string) {
   if (!isDb()) return; const { error } = await getSupabase().from("deals").delete().eq("id", id); if (error) throw error;
+}
+// 「見送り/드랍」(drop=true, 이유 필수) / 되돌리기(drop=false). 누가=로그인한 관리자 이메일.
+// 연습용(예시 데이터) 모드에서는 화면에서만 바뀜.
+export async function setDealDropped(id: string, drop: boolean, reason?: string): Promise<{ droppedAt: string | null; droppedReason: string | null; historyLogged: boolean }> {
+  if (!isDb()) return { droppedAt: drop ? new Date().toISOString() : null, droppedReason: drop ? (reason ?? "").trim() : null, historyLogged: true };
+  const sb = getSupabase();
+  const { data: u } = await sb.auth.getUser();
+  const r = await applyDrop(sb, id, drop, reason, u?.user?.email || "관리자");
+  if (!r.ok) throw new Error(r.needDb ? "DB 작업이 아직 안 됐어요 (supabase/deal_drop.sql 실행 필요)" : r.error);
+  return { droppedAt: r.droppedAt, droppedReason: r.droppedReason, historyLogged: r.historyLogged };
 }
 // 관리자 수동 단계 변경(“다음 →” 버튼). from = 바꾸기 전 단계(이력 표시용)
 export async function setDealStep(id: string, step: number, from?: number | null) {

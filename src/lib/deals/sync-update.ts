@@ -1,6 +1,7 @@
 // 정기체크 갱신 1건 처리 (/api/deals/sync POST 에서 사용)
 // 허용 칸(SYNC_FIELDS)과 단계만 바꿈. 단계는 앞으로만, 뒤로는 이유 필수. 그 외 항목은 무시하고 ignored 로 알려줌.
 import { logStepEvent } from "@/lib/deals/step";
+import { applyDrop } from "@/lib/deals/drop";
 import { isMissingSchema, SYNC_FIELDS, SYNC_COLS, STEP_NAMES, prNo, parsePrNo, parseStep, logSyncEvents, asText, SYNC_ACTOR } from "@/lib/deals/sync";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -27,7 +28,7 @@ export async function applyOne(sb: any, u: any) {
   const history: { deal_id: string; field: string; before: string | null; after: string | null }[] = [];
 
   for (const [k, v] of Object.entries(u)) {
-    if (k === "id" || k === "prNo" || k === "step" || k === "stepBackReason") continue;
+    if (k === "id" || k === "prNo" || k === "step" || k === "stepBackReason" || k === "drop" || k === "dropReason") continue;
     const def = SYNC_FIELDS[k];
     if (!def) { ignored.push(k); continue; } // 금액·삭제·개인정보 등 허용 안 된 항목은 무시
     const p = def.parse(v);
@@ -73,10 +74,29 @@ export async function applyOne(sb: any, u: any) {
     }
   }
 
+  // 見送り/드랍: drop=true(이유 dropReason 필수) / drop=false(되돌리기, 이유는 선택). 단계는 그대로 둠.
+  let dropped: { dropped: boolean; droppedAt: string | null; droppedReason: string | null } | undefined;
+  if (u.drop !== undefined) {
+    const flag = u.drop === true || u.drop === "true" ? true : u.drop === false || u.drop === "false" ? false : null;
+    if (flag === null) errors.drop = "true(드랍) 또는 false(되돌리기) 여야 함";
+    else {
+      const r = await applyDrop(sb, cur.id, flag, u.dropReason, SYNC_ACTOR);
+      if (!r.ok) errors.drop = r.error; // SQL 실행 전이면 "DB 작업 필요" 로 알려줌(다른 칸 갱신은 유지)
+      else {
+        dropped = { dropped: !!r.droppedAt, droppedAt: r.droppedAt, droppedReason: r.droppedReason };
+        if (r.changed) changed.push(flag ? "drop" : "undrop");
+        if (!r.historyLogged) errors._history = "이력 기록 실패(갱신은 반영됨)";
+      }
+    }
+  } else if (u.dropReason !== undefined) {
+    ignored.push("dropReason"); // drop 없이 이유만 온 경우
+  }
+
   const hasErr = Object.keys(errors).some((k) => k !== "_history");
   return {
     id: cur.id, prNo: prNo(cur.pr_seq), ok: !hasErr, changed,
     ...(step ? { step } : {}),
+    ...(dropped ? dropped : {}),
     ...(ignored.length ? { ignored } : {}),
     ...(Object.keys(errors).length ? { errors } : {}),
   };

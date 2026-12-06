@@ -43,6 +43,8 @@ export async function GET(req: NextRequest) {
     { header: "소비세", key: "tax", width: 10 },
     { header: "2차활용비", key: "sec", width: 12 },
     { header: "상태", key: "status", width: 10 },
+    { header: "드랍일", key: "dropAt", width: 12 },
+    { header: "드랍 이유", key: "dropReason", width: 30 },
   ];
   ws.getRow(1).font = { bold: true };
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -53,7 +55,8 @@ export async function GET(req: NextRequest) {
       client: d.client || "", creator: cName.get(d.creator_id) || "", mgr: d.manager || "",
       reg: d.registered_by || "", step: STEPS[d.step] ?? d.step,
       fee: Number(d.fee ?? 0), tax: d.tax != null ? Number(d.tax) : "", sec: d.secondary_fee != null ? Number(d.secondary_fee) : "",
-      status: d.step >= 8 ? "완료" : "진행중",
+      status: d.dropped_at ? "드랍" : d.step >= 8 ? "완료" : "진행중",
+      dropAt: d.dropped_at ? String(d.dropped_at).slice(0, 10) : "", dropReason: d.dropped_reason || "",
     });
   }
   ["fee", "tax", "sec"].forEach((k) => { ws.getColumn(k).numFmt = "#,##0"; });
