@@ -43,6 +43,7 @@ const statusPill = (s: Creator["status"]) => {
 };
 const md = (dt?: string) => dt ? `${+dt.slice(5, 7)}/${+dt.slice(8, 10)}` : "—";
 const ymd = (dt?: string | null) => dt ? dt.slice(0, 10).replace(/-/g, "/") : "—"; // 2026/08/27
+const md2 = (dt?: string | null) => dt ? `${+dt.slice(5, 7)}/${+dt.slice(8, 10)}` : "—"; // 12/10 (표에서 폭 절약, 전체 날짜는 마우스를 올리면)
 // 팔로워 추이 실데이터(creator_account_snapshots) 로드 훅 — 일별 포인트
 type FollowerPoint = { date: string; followers: number };
 function useFollowerSeries(creatorId?: string | null): FollowerPoint[] {
@@ -2494,8 +2495,8 @@ export function DealList({ deals, contents, readonly, creators, channel = "cc" }
             <tr key={dl.id} style={{ ...(!readonly && sel.has(dl.id) ? { background: "var(--accent-weak)" } : {}), ...(dl.droppedAt ? { opacity: 0.5 } : {}) }}>
               {!readonly && <td><input type="checkbox" checked={sel.has(dl.id)} onChange={() => toggle(dl.id)} aria-label={`${dl.title} ${T("선택")}`} /></td>}
               <td className="num" style={{ color: "var(--faint)", whiteSpace: "nowrap", fontWeight: 600 }}>{prNo(dl)}</td>
-              <td className="num" style={{ color: "var(--muted)", whiteSpace: "nowrap" }}>{ymd(dl.receivedDate)}</td>
-              <td className="num" style={{ color: "var(--muted)", whiteSpace: "nowrap" }}>{ymd(dl.dueDate)}</td>
+              <td className="num" style={{ color: "var(--muted)", whiteSpace: "nowrap" }} title={dl.receivedDate ? ymd(dl.receivedDate) : undefined}>{md2(dl.receivedDate)}</td>
+              <td className="num" style={{ color: "var(--muted)", whiteSpace: "nowrap" }} title={dl.dueDate ? ymd(dl.dueDate) : undefined}>{md2(dl.dueDate)}</td>
               {/* 안건 칸: 최대 폭 + 2줄까지 (넘치면 …), 배지는 제목 위 한 줄 */}
               <td className="wt-long" style={{ maxWidth: 260, minWidth: 160, cursor: readonly ? "default" : "pointer" }} onClick={() => !readonly && setEdit(dl)} title={dl.title}>
                 {(dl.droppedAt || isDone(dl) || dl.type === "ahchannel") && <div style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 2 }}>
@@ -2506,7 +2507,7 @@ export function DealList({ deals, contents, readonly, creators, channel = "cc" }
                 <b className="clamp2">{dl.title}</b>
               </td>
               <td className="wt-long" style={{ color: "var(--muted)", maxWidth: 150 }} title={dl.client}><div className="clamp2">{dl.client}</div></td>
-              <td>{withCode(dl.creatorName)}</td>
+              <td className="wt-long" style={{ maxWidth: 100 }} title={withCode(dl.creatorName)}><div className="clamp2">{withCode(dl.creatorName)}</div></td>
               <td style={{ color: "var(--muted)" }}>{dl.manager}</td>
               <td><span className={`pill ${dl.step >= 4 ? "p-ok" : "p-plan"}`}><span className="d" />{STEPS[dl.step]}</span></td>
               <td className="num">{yen(dl.fee)}</td>
