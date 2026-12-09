@@ -195,6 +195,41 @@
   .sched-board td,.sched-board th{padding:4px 12px}
   .sched-board input,.sched-board select{padding:3px 7px !important; font-size:12px}
   .sched-board .chip{padding:2px 8px}
+  /* 제작 일정(PC): 이 화면만 폭 제한 해제 + 콘텐츠 칸 2줄로 표 폭 축소 */
+  .content.content-wide{max-width:none}
+  .sched-board td,.sched-board th{padding:4px 8px}
+  .sched-board td.sb-title{padding-left:20px; white-space:normal; min-width:170px; max-width:230px}
+  .sched-board .sb-name{display:block; font-size:13px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+  .sched-board .sb-sub{display:flex; align-items:center; flex-wrap:wrap; row-gap:2px; margin-top:2px; font-size:11px; color:var(--muted)}
+  .sched-board .sb-sub > * + *{margin-left:8px}
+  /* 브랜드 이름이 길면 말줄임(…) — 마우스를 올리면 전체 이름 */
+  .sched-board .sb-brand{display:inline-flex; align-items:center; gap:4px; white-space:nowrap; max-width:96px; min-width:0}
+  .sched-board .sb-brand-t{overflow:hidden; text-overflow:ellipsis}
+  .sched-board .sb-brand .sw{width:7px; height:7px; border-radius:3px; display:inline-block; flex:none}
+  /* 표 머리글: 크게·진하게, 스크롤해도 윗줄 바로 아래에 고정 */
+  .sched-board th{font-size:13px; font-weight:700; color:var(--muted); text-transform:none; letter-spacing:0; padding-top:9px; padding-bottom:9px;
+    position:sticky; top:var(--tb-h,0px); z-index:5; background:var(--surface); box-shadow:inset 0 -1px 0 var(--border)}
+  .tablewrap.sb-wrap{overflow:visible}
+  .tablewrap.sb-wrap thead th:first-child{border-top-left-radius:var(--r)}
+  .tablewrap.sb-wrap thead th:last-child{border-top-right-radius:var(--r)}
+  /* 「평소엔 읽기, 누르면 입력」: 글자·배지 위에 투명한 입력칸을 겹쳐 그 자리에서 열림 */
+  .sched-board .sb-tap{position:relative; display:inline-flex; align-items:center; cursor:pointer; border-radius:6px}
+  .sched-board .sb-tap > input,.sched-board .sb-tap > select{position:absolute; inset:0; width:100%; height:100%; opacity:0; cursor:pointer; padding:0 !important; border:0; font-size:16px}
+  .sched-board .sb-tap:hover{background:var(--surface-2)}
+  .sched-board .sb-tap:focus-within{outline:2px solid var(--accent); outline-offset:1px}
+  .sched-board .sb-date{font-size:13px; padding:4px 6px; min-width:46px; color:var(--ink)}
+  .sched-board .sb-date.empty{color:var(--faint)}
+  .sched-board .sb-caret{font-size:9px; opacity:.7; margin-left:1px}
+  .sched-board .sb-badge{display:inline-flex; align-items:center; gap:3px; font-size:10.5px; font-weight:600; padding:1px 7px; border-radius:999px; background:var(--surface-3); color:var(--faint); white-space:nowrap}
+  .sched-board .sb-badge.ok{background:var(--accent-weak); color:var(--accent)}
+  .sched-board .sb-badge.warn{background:color-mix(in srgb,#d98a4a 18%,transparent); color:#d98a4a}
+  /* 줄 끝 「…」 메뉴 */
+  .sched-board .sb-menu{position:relative; display:inline-block}
+  .sched-board .sb-more{border:0; background:none; color:var(--muted); font-size:16px; line-height:1; padding:4px 8px; border-radius:6px; cursor:pointer}
+  .sched-board .sb-more:hover{background:var(--surface-2); color:var(--ink)}
+  .sched-board .sb-pop{position:absolute; right:0; top:100%; z-index:10; margin-top:4px; background:var(--surface); border:1px solid var(--border); border-radius:8px; box-shadow:var(--shadow); padding:4px; min-width:96px}
+  .sched-board .sb-pop button{display:block; width:100%; text-align:left; border:0; background:none; padding:7px 10px; border-radius:6px; font-size:12.5px; color:var(--critical); cursor:pointer}
+  .sched-board .sb-pop button:hover{background:var(--critical-weak)}
   tbody tr:hover{background:var(--surface-2)}
   td.mx{text-align:center; font-family:var(--mono); font-weight:500}
   .cell{display:inline-grid; place-items:center; min-width:34px; height:24px; padding:0 4px; border-radius:6px; font-family:var(--mono); font-size:12px; font-weight:500}

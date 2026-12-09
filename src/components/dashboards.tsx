@@ -1,5 +1,5 @@
 "use client";
-import { useState, useEffect, useCallback, Fragment } from "react";
+import { useState, useEffect, useCallback, useRef, Fragment } from "react";
 import type { Brand, BrandType, BrandWorkflow, BrandProduct, Creator, Content, ContentSched, Deal, DealType, Contract, Assignment, BestWork } from "@/lib/types";
 import { Avatar } from "./Avatar";
 import { Modal, Field, inp } from "./Modal";
@@ -38,7 +38,7 @@ const Placeholder = ({ name }: { name: string }) => (
 );
 const statusPill = (s: Creator["status"]) => {
   const cls = s === "active" ? "p-ok" : s === "preparing" ? "p-acc" : "p-plan";
-  return <span className={`pill ${cls}`}><span className="d" />{CREATOR_STATUS_LABEL[s]}</span>;
+  return <span className={`pill ${cls}`}><span className="d" />{T(CREATOR_STATUS_LABEL[s])}</span>;
 };
 const md = (dt?: string) => dt ? `${+dt.slice(5, 7)}/${+dt.slice(8, 10)}` : "—";
 const ymd = (dt?: string | null) => dt ? dt.slice(0, 10).replace(/-/g, "/") : "—"; // 2026/08/27
@@ -86,6 +86,23 @@ function useAudience(creatorId?: string | null): Aud {
 }
 // 국가 코드 → 표시명(간단 매핑; 없으면 코드 그대로)
 const COUNTRY_LABEL: Record<string, string> = { JP: "일본", KR: "한국", US: "미국", TW: "대만", CN: "중국", TH: "태국", VN: "베트남", HK: "홍콩", ID: "인도네시아", PH: "필리핀", SG: "싱가포르", GB: "영국", FR: "프랑스", DE: "독일", CA: "캐나다", AU: "호주" };
+// 기본 제목(「브랜드 콘텐츠」「브랜드 콘텐츠 2」 등)을 화면 언어로 바꾸고,
+// 같은 크리에이터×브랜드×월에 2건 이상이면 「(1/2)」 번호를 붙인다. 저장된 제목은 그대로(표시만).
+const DEFAULT_TITLE_RE = /^(.+) (?:콘텐츠|コンテンツ)(?: (\d+))?$/;
+function isDefaultTitle(c: Content) {
+  const m = c.product?.match(DEFAULT_TITLE_RE);
+  return !!m && (m[1] === c.brandName || m[1] === c.brandId);
+}
+const sameSlot = (a: Content, b: Content) => a.kind === b.kind && a.status !== "canceled" && b.status !== "canceled"
+  && a.creatorName === b.creatorName && (a.brandName ?? a.brandId) === (b.brandName ?? b.brandId) && contentMonth(a) === contentMonth(b);
+function contentLabel(c: Content, all: Content[]): string {
+  if (!isDefaultTitle(c)) return c.product;
+  const base = `${c.brandName ?? c.brandId ?? ""} ${T("콘텐츠")}`;
+  if (c.status === "canceled") return base;
+  const seq = (x: Content) => +(x.product?.match(DEFAULT_TITLE_RE)?.[2] ?? 0);
+  const group = all.filter((x) => sameSlot(x, c)).sort((a, b) => seq(a) - seq(b) || (a.sched?.upload ?? "9999").localeCompare(b.sched?.upload ?? "9999") || a.id.localeCompare(b.id));
+  return group.length >= 2 ? `${base} (${group.indexOf(c) + 1}/${group.length})` : base;
+}
 // 국가/도시 상위 목록 렌더 (막대)
 function GeoList({ title, items }: { title: string; items: [string, number][] }) {
   if (!items?.length) return null;
@@ -96,7 +113,7 @@ function GeoList({ title, items }: { title: string; items: [string, number][] })
       <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
         {items.map(([k, v]) => (
           <div key={k} style={{ display: "grid", gridTemplateColumns: "90px 1fr 42px", gap: 8, alignItems: "center", fontSize: 12.5 }}>
-            <span style={{ whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{COUNTRY_LABEL[k] ?? k}</span>
+            <span style={{ whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{COUNTRY_LABEL[k] ? T(COUNTRY_LABEL[k]) : k}</span>
             <div style={{ height: 8, background: "var(--surface-3)", borderRadius: 5, overflow: "hidden" }}><div style={{ height: "100%", width: `${v / max * 100}%`, background: "var(--accent)", borderRadius: 5 }} /></div>
             <span className="num" style={{ textAlign: "right", color: "var(--muted)" }}>{v}%</span>
           </div>
@@ -119,7 +136,7 @@ function ScheduleRows({ items }: { items: Content[] }) {
       <div className="schedrow" key={c.id}>
         <div className="hd">
           <Avatar name={c.creatorName} size={34} radius={9} />
-          <div style={{ flex: 1, minWidth: 0 }}><div className="t">{c.product}</div><div className="s">{withCode(c.creatorName)} · {c.brandName}</div></div>
+          <div style={{ flex: 1, minWidth: 0 }}><div className="t">{contentLabel(c, items)}</div><div className="s">{withCode(c.creatorName)} · {c.brandName}</div></div>
           {(c.permalink || (c.views ?? 0) > 0) && <ContentActions c={c} />}
           {c.status === "uploaded" ? <span className="pill p-ok"><span className="d" />{T("완료")}</span> : <span className="pill p-warn"><span className="d" />{T("업로드")} {md(c.sched.upload)}</span>}
         </div>
@@ -166,7 +183,10 @@ export function AdminView({ pane, d, month, email, onNav }: { pane: string; d: B
         </div>
         <div className="sec-h"><h2>{T("이행률 매트릭스")}</h2><span className="hint">{T("완료 / 배정")}</span></div>
         <div className="tablewrap"><table><thead><tr><th>{T("브랜드 \\ 크리에이터")}</th>{crs.map((c) => <th key={c} style={{ textAlign: "center" }}>{creatorCode(c) && <div style={{ fontSize: 10, color: "var(--faint)", fontWeight: 600 }}>{creatorCode(c)}</div>}{c}</th>)}</tr></thead><tbody>
-          {(d.brands.length ? d.brands.map((x) => x.name) : ALL_BRANDS).map((b) => (<tr key={b}><td><span className="chip"><span className="sw" style={{ background: d.brands.find((x) => x.name === b)?.color ?? BRAND_COLOR[b] ?? "var(--surface-3)" }} />{b}</span></td>
+          {(d.brands.length ? d.brands.map((x) => x.name) : ALL_BRANDS)
+            // 그 달 배정 0 + 콘텐츠 0 인 브랜드는 숨김
+            .filter((b) => asg.some((a) => a.brandId === b && a.quota > 0) || d.contents.some((c) => c.kind === "pr" && c.status !== "canceled" && (c.brandId === b || c.brandName === b) && contentMonth(c) === month))
+            .map((b) => (<tr key={b}><td><span className="chip"><span className="sw" style={{ background: d.brands.find((x) => x.name === b)?.color ?? BRAND_COLOR[b] ?? "var(--surface-3)" }} />{b}</span></td>
             {crs.map((cName) => {
               const a = asg.find((x) => x.brandId === b && x.creatorId === cName);
               if (!a) return <td key={cName} className="mx" style={{ color: "var(--faint)" }}>·</td>;
@@ -1346,7 +1366,7 @@ function ContentActions({ c }: { c?: Content | null }) {
       <div style={{ display: "flex", gap: 12, alignItems: "flex-start", marginBottom: 14 }}>
         {c.thumbnailUrl ? <img src={c.thumbnailUrl} alt="" style={{ width: 72, height: 96, objectFit: "cover", borderRadius: 8, flexShrink: 0 }} /> : null}
         <div style={{ minWidth: 0 }}>
-          <div style={{ fontWeight: 700, fontSize: 14 }}>{c.product}</div>
+          <div style={{ fontWeight: 700, fontSize: 14 }}>{contentLabel(c, [c])}</div>
           <div style={{ fontSize: 12, color: "var(--muted)", marginTop: 2 }}>{withCode(c.creatorName)}{c.brandName ? ` · ${c.brandName}` : ""}</div>
           {c.permalink && <a className="btn sm" href={link} target="_blank" rel="noreferrer" style={{ marginTop: 8, display: "inline-block" }}>▶ {T("영상 열기")}</a>}
         </div>
@@ -1425,12 +1445,44 @@ function ShipImport({ rows, onApplied }: { rows: ProdRow[]; onApplied: () => voi
   );
 }
 
+// 제작 일정 표(PC): 평소엔 「12/9」 글자, 누르면 그 자리에서 날짜 입력이 열림 (투명 날짜칸을 글자 위에 겹침)
+function TapDate({ value, label, onChange }: { value?: string | null; label: string; onChange?: (v: string) => void }) {
+  const txt = value ? `${+value.slice(5, 7)}/${+value.slice(8, 10)}` : "—";
+  const cls = `sb-date num${value ? "" : " empty"}`;
+  if (!onChange) return <span className={cls} title={value ?? undefined}>{txt}</span>;
+  return <label className={`sb-tap ${cls}`} title={value ?? label}>{txt}
+    <input type="date" value={value ?? ""} aria-label={label}
+      onClick={(e) => { try { (e.currentTarget as HTMLInputElement & { showPicker?: () => void }).showPicker?.(); } catch { /* noop */ } }}
+      onChange={(e) => onChange(e.target.value)} />
+  </label>;
+}
+// 줄 끝 「…」 메뉴 (삭제 버튼을 평소엔 숨김)
+function RowMenu({ onDelete }: { onDelete: () => void }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const close = (e: MouseEvent) => { if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false); };
+    document.addEventListener("mousedown", close);
+    return () => document.removeEventListener("mousedown", close);
+  }, [open]);
+  return <span className="sb-menu" ref={ref}>
+    <button type="button" className="sb-more" aria-label={T("더보기")} aria-expanded={open} onClick={() => setOpen((o) => !o)}>…</button>
+    {open && <span className="sb-pop"><button type="button" onClick={() => { setOpen(false); onDelete(); }}>{T("삭제")}</button></span>}
+  </span>;
+}
+
 function ScheduleEditor({ d, creatorName, brandName, readonly, includeDeals, month }: { d: Bundle; creatorName?: string; brandName?: string; readonly?: boolean; includeDeals?: boolean; month?: string }) {
   const [, setTick] = useState(0);
   const [fBrand, setFBrand] = useState(""); const [fCreator, setFCreator] = useState("");
   const [fType, setFType] = useState<"" | "brand" | "pr">(""); const [fStatus, setFStatus] = useState<"" | "up" | "plan">("");
   const [schedView, setSchedView] = useState<"board" | "calendar">("board"); // REQ-018: 보드/캘린더 전환
   const mobile = useIsMobile(); // 휴대폰 폭이면 표 대신 카드 (PC는 표 그대로)
+  // 표 머리글 고정(sticky) 위치 = 윗줄(topbar) 높이 바로 아래
+  useEffect(() => {
+    const set = () => { const tb = document.querySelector<HTMLElement>(".topbar"); document.documentElement.style.setProperty("--tb-h", `${tb?.offsetHeight ?? 0}px`); };
+    set(); window.addEventListener("resize", set); return () => window.removeEventListener("resize", set);
+  }, []);
   const groupByCreator = !creatorName;
   const today = localToday();
   const curMonth = today.slice(0, 7);
@@ -1444,7 +1496,7 @@ function ScheduleEditor({ d, creatorName, brandName, readonly, includeDeals, mon
     if (c.kind !== "pr" || c.status === "canceled") continue;
     if (creatorName && c.creatorName !== creatorName) continue;
     if (brandName && !(c.brandName === brandName || c.brandId === brandName)) continue;
-    rows.push({ key: c.id, type: "brand", creatorName: c.creatorName, label: c.product, target: c.brandName ?? "", sched: c.sched, uploaded: c.status === "uploaded", permalink: c.permalink, month: contentMonth(c), content: c });
+    rows.push({ key: c.id, type: "brand", creatorName: c.creatorName, label: contentLabel(c, d.contents), target: c.brandName ?? "", sched: c.sched, uploaded: c.status === "uploaded", permalink: c.permalink, month: contentMonth(c), content: c });
   }
   // 2) 외부 PR 안건 (deals) — 관리자·크리에이터 화면만 (브랜드에는 미노출)
   if (includeDeals) {
@@ -1489,9 +1541,10 @@ function ScheduleEditor({ d, creatorName, brandName, readonly, includeDeals, mon
       const quota = asgQ || mc?.quota || (inP ? (b.monthlyQuota ?? 0) : 0);
       const mine = d.contents.filter((c) => c.kind === "pr" && c.status !== "canceled" && (c.brandName === b.name || c.brandId === b.name) && contentMonth(c) === fMonth);
       const created = mine.length, uploaded = mine.filter((c) => c.status === "uploaded").length;
-      return { b, quota, created, uploaded, inprog: created - uploaded, missing: Math.max(0, quota - created) };
+      return { b, asgQ, quota, created, uploaded, inprog: created - uploaded, missing: Math.max(0, quota - created) };
     })
-    .filter((x) => x.quota > 0 || x.created > 0)
+    // 그 달 배정 0 + 콘텐츠 0 인 브랜드는 숨김
+    .filter((x) => x.asgQ > 0 || x.created > 0)
     .sort((a, b) => (a.b.code ?? a.b.name).localeCompare(b.b.code ?? b.b.name)) : [];
   // 배정 대비 부족분(미생성) 계획 콘텐츠 생성
   async function genMissing(bn: string) {
@@ -1539,7 +1592,6 @@ function ScheduleEditor({ d, creatorName, brandName, readonly, includeDeals, mon
     try { await deleteContent(r.content.id); const i = d.contents.indexOf(r.content); if (i >= 0) d.contents.splice(i, 1); setTick((t) => t + 1); }
     catch (e) { alert(T("삭제 실패: ") + (e as Error).message); }
   }
-  const stIn = { fontFamily: "var(--body)", fontSize: 12.5, padding: "5px 7px", borderRadius: 7, border: "1px solid var(--border)", background: "var(--surface)", color: "var(--ink)" } as const;
   return (<>
     <OrientBanner month={fMonth || curMonth} brandName={brandName} />
     {/* 요약 */}
@@ -1641,9 +1693,9 @@ function ScheduleEditor({ d, creatorName, brandName, readonly, includeDeals, mon
         })}
       </div>
     ) :
-      <div className="tablewrap"><table className="sched-board"><thead><tr>
+      <div className="tablewrap sb-wrap"><table className="sched-board"><thead><tr>
         <th>{T("콘텐츠")}</th><th>{T("구분")}</th>
-        {SCHED_STAGES.map((s) => <th key={s.k}>{T(s.label)}</th>)}<th>{T("상태")}</th><th>{T("콘텐츠")}</th>{!readonly && <th></th>}
+        {SCHED_STAGES.map((s) => <th key={s.k}>{T(s.label)}</th>)}<th>{T("상태")}</th><th>{T("투고 URL")}</th>{!readonly && <th></th>}
       </tr></thead><tbody>
         {items.map((r, i) => {
           const newGroup = groupByCreator && r.creatorName !== (i > 0 ? items[i - 1].creatorName : null);
@@ -1655,25 +1707,36 @@ function ScheduleEditor({ d, creatorName, brandName, readonly, includeDeals, mon
             <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}><Avatar name={r.creatorName} size={22} radius={11} />{withCode(r.creatorName)}</span>
           </td></tr>}
           <tr>
-            <td style={{ paddingLeft: 22 }}><b style={{ fontSize: 13 }}>{r.label}</b>{r.content && (canEdit
-              ? <select value={r.content.sampleStatus ?? ""} onChange={(e) => setSampleStatus(r, e.target.value as "" | "received" | "waiting")} title={T("샘플 상태")} style={{ marginLeft: 8, fontSize: 10.5, padding: "1px 4px", borderRadius: 6, border: "1px solid var(--border)", background: "var(--surface)", color: r.content.sampleStatus === "waiting" ? "#d98a4a" : r.content.sampleStatus === "received" ? "var(--accent)" : "var(--faint)" }}>
+            {/* 콘텐츠 칸: 윗줄 제목 / 아랫줄 브랜드·샘플·일정 미정·지연 (PC 표 폭을 줄이기 위해 2줄) */}
+            <td className="sb-title"><b className="sb-name" title={r.label}>{r.label}</b><div className="sb-sub">
+              <span className="sb-brand" title={r.target}>{r.type === "brand" && <span className="sw" style={{ background: BRAND_COLOR[r.target] ?? "var(--surface-3)" }} />}<span className="sb-brand-t">{r.target}</span></span>
+              {r.content && (() => {
+                const ss = r.content.sampleStatus ?? "";
+                const badge = <span className={`sb-badge ${ss === "waiting" ? "warn" : ss === "received" ? "ok" : ""}`}>📦 {ss === "received" ? T("샘플 수령 완료") : ss === "waiting" ? T("샘플 미수령") : T("샘플 미지정")}</span>;
+                if (!canEdit) return ss ? badge : null;
+                // 평소엔 작은 배지, 누르면 선택 상자가 열림 (투명 선택 상자를 배지 위에 겹침)
+                return <label className="sb-tap" title={T("샘플 상태")}>{badge}<select value={ss} onChange={(e) => setSampleStatus(r, e.target.value as "" | "received" | "waiting")} aria-label={T("샘플 상태")}>
                   <option value="">{T("샘플 미지정")}</option><option value="received">📦 {T("샘플 수령 완료")}</option><option value="waiting">📦 {T("샘플 미수령")}</option>
-                </select>
-              : (r.content.sampleStatus === "received" ? <span title={T("샘플 수령 완료")} style={{ marginLeft: 6 }}>📦</span> : r.content.sampleStatus === "waiting" ? <span title={T("샘플 미수령")} style={{ marginLeft: 6, fontSize: 10.5, color: "#d98a4a", fontWeight: 700 }}>📦 {T("샘플 미수령")}</span> : null))}{isDelay && (r.content?.sampleStatus === "waiting"
+                </select></label>;
+              })()}{isDelay && (r.content?.sampleStatus === "waiting"
               ? <span title={T("브랜드 샘플 미도착으로 지연 — CC 사유 아님")} style={{ marginLeft: 8, fontSize: 10.5, fontWeight: 800, color: "#d98a4a" }}>📦 {T("샘플 미수령으로 지연")}</span>
-              : <span style={{ marginLeft: 8, fontSize: 10.5, fontWeight: 800, color: "var(--critical)" }}>{T("지연")}</span>)}{noDates && <span style={{ marginLeft: 8, fontSize: 10.5, fontWeight: 700, color: "var(--faint)" }}>{T("일정 미정")}</span>}</td>
-            <td><span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-              <span className="tag" style={{ fontSize: 10.5, fontWeight: 800, padding: "2px 7px", borderRadius: 6, background: r.type === "brand" ? "color-mix(in srgb,var(--accent) 18%,transparent)" : "color-mix(in srgb,#c9793a 20%,transparent)", color: r.type === "brand" ? "var(--accent)" : "#d98a4a" }}>{r.type === "brand" ? T("전략") : T("PR")}</span>
-              {r.type === "brand" ? <span className="chip"><span className="sw" style={{ background: BRAND_COLOR[r.target] ?? "var(--surface-3)" }} />{r.target}</span> : <span style={{ fontSize: 12.5 }}>{r.target}</span>}
-            </span></td>
+              : <span style={{ marginLeft: 8, fontSize: 10.5, fontWeight: 800, color: "var(--critical)" }}>{T("지연")}</span>)}{noDates && <span style={{ marginLeft: 8, fontSize: 10.5, fontWeight: 700, color: "var(--faint)" }}>{T("일정 미정")}</span>}</div></td>
+            <td><span className="tag" style={{ fontSize: 10.5, fontWeight: 800, padding: "2px 7px", borderRadius: 6, background: r.type === "brand" ? "color-mix(in srgb,var(--accent) 18%,transparent)" : "color-mix(in srgb,#c9793a 20%,transparent)", color: r.type === "brand" ? "var(--accent)" : "#d98a4a" }}>{r.type === "brand" ? T("전략") : T("PR")}</span></td>
             {SCHED_STAGES.map((s) => <td key={s.k}>
-              {canEdit ? <input type="date" style={{ ...stIn, cursor: "pointer" }} value={r.sched[s.k as keyof ContentSched] ?? ""} onClick={(e) => { try { (e.currentTarget as HTMLInputElement & { showPicker?: () => void }).showPicker?.(); } catch { /* noop */ } }} onChange={(e) => setDate(r, s.k, e.target.value)} />
-                : <span className="num" style={{ color: r.sched[s.k as keyof ContentSched] ? "var(--ink)" : "var(--faint)" }}>{r.sched[s.k as keyof ContentSched] || "—"}</span>}
+              <TapDate value={r.sched[s.k as keyof ContentSched]} label={T(s.label)} onChange={canEdit ? (v) => setDate(r, s.k, v) : undefined} />
             </td>)}
-            <td>{(canEdit && r.type === "brand") ? <select style={stIn} value={r.uploaded ? "uploaded" : "planned"} onChange={(e) => setStatus(r, e.target.value)}><option value="planned">{T("예정")}</option><option value="uploaded">{T("업로드")}</option></select>
-              : <span className={`pill ${r.uploaded ? "p-ok" : "p-plan"}`}><span className="d" />{r.uploaded ? T("업로드") : (r.type === "pr" ? (r.stepLabel ?? T("예정")) : T("예정"))}</span>}</td>
+            <td>{(() => {
+              if (r.type !== "brand") return <span className={`pill ${r.uploaded ? "p-ok" : "p-plan"}`}><span className="d" />{r.uploaded ? T("업로드") : (r.stepLabel ?? T("예정"))}</span>;
+              // 예정 / 진행중(기획·촬영·편집 날짜가 오늘 이전) / 완료(업로드)
+              const started = !r.uploaded && [r.sched.plan, r.sched.shoot, r.sched.edit, r.sched.upload].some((x) => x && x <= today);
+              const pill = <span className={`pill ${r.uploaded ? "p-ok" : started ? "p-acc" : "p-plan"}`}><span className="d" />{r.uploaded ? T("완료") : started ? T("진행중") : T("예정")}{canEdit && <span className="sb-caret">▾</span>}</span>;
+              if (!canEdit) return pill;
+              return <label className="sb-tap" title={T("상태")}>{pill}<select value={r.uploaded ? "uploaded" : "planned"} onChange={(e) => setStatus(r, e.target.value)} aria-label={T("상태")}>
+                <option value="planned">{started ? T("진행중") : T("예정")}</option><option value="uploaded">{T("완료")} ({T("업로드")})</option>
+              </select></label>;
+            })()}</td>
             <td><ContentActions c={r.content} /></td>
-            {!readonly && <td style={{ textAlign: "right" }}>{r.type === "brand" ? <button className="btn" style={{ padding: "5px 9px", fontSize: 11.5, color: "var(--critical)", borderColor: "var(--critical)" }} onClick={() => del(r)}>{T("삭제")}</button> : null}</td>}
+            {!readonly && <td style={{ textAlign: "right" }}>{r.type === "brand" ? <RowMenu onDelete={() => del(r)} /> : null}</td>}
           </tr>
           </Fragment>);
         })}
@@ -2712,7 +2775,7 @@ export function BrandView({ pane, d, scope, month = defaultMonth() }: { pane: st
           <div className="list">
             {upcoming.slice(0, 5).map((c, i) => (
               <div className="li" key={c.id}><Avatar name={c.creatorName} size={34} radius={9} />
-                <div className="main"><div className="t">{c.product}</div><div className="s">{withCode(c.creatorName)} · {c.brandName}</div></div>
+                <div className="main"><div className="t">{contentLabel(c, d.contents)}</div><div className="s">{withCode(c.creatorName)} · {c.brandName}</div></div>
                 <div className="r"><span className={`pill ${i < 2 ? "p-warn" : "p-plan"}`}><span className="d" />{["D-2", "D-4", "D-6", "D-8", "D-9"][i] ?? "D-9"}</span></div></div>
             ))}
             {!upcoming.length && <div className="placeholder" style={{ border: 0, padding: "20px" }}>{T("예정 콘텐츠 없음")}</div>}
@@ -4040,10 +4103,10 @@ function CreatorTodo({ d, me, month = defaultMonth(), initialView = "list" }: { 
               /* 휴대폰: 콘텐츠 1개 = 카드 1장 (표와 같은 입력칸·같은 저장 함수) */
               <div className="sc-list">
                 {items.map((c) => (
-                  <SchedCard key={c.id} title={c.product} uploaded={c.status === "uploaded"} uploadDate={c.sched.upload}>
+                  <SchedCard key={c.id} title={contentLabel(c, d.contents)} uploaded={c.status === "uploaded"} uploadDate={c.sched.upload}>
                     {/* ① 콘텐츠 이름 + 상태 (고르면 바로 저장) */}
                     <div className="sc-head">
-                      <div className="sc-title" style={{ flex: 1 }}>{c.product}</div>
+                      <div className="sc-title" style={{ flex: 1 }}>{contentLabel(c, d.contents)}</div>
                       <select className="sc-in sc-status" value={c.status} onChange={(e) => setStatus(c, e.target.value)} aria-label={T("상태")}><option value="planned">{T("예정")}</option><option value="uploaded">{T("업로드")}</option></select>
                     </div>
                     {/* ② 다음에 할 일 */}
@@ -4086,7 +4149,7 @@ function CreatorTodo({ d, me, month = defaultMonth(), initialView = "list" }: { 
                 {items.map((c) => (
                   <tr key={c.id}>
                     <td style={{ minWidth: 200 }}>
-                      <b style={{ fontSize: 13 }}>{c.product}</b>
+                      <b style={{ fontSize: 13 }}>{contentLabel(c, d.contents)}</b>
                       <div style={{ display: "flex", gap: 6, alignItems: "center", marginTop: 5 }}>
                         <input style={{ ...stIn, flex: 1, minWidth: 130 }} placeholder={T("업로드 URL 입력")} value={c.permalink ?? ""} onChange={(e) => setUrl(c, e.target.value)} />
                         <ContentActions c={c} />
