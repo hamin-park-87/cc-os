@@ -1,5 +1,5 @@
 "use client";
-import { useState, useEffect, useCallback, useRef, Fragment } from "react";
+import { useState, useEffect, useCallback, Fragment } from "react";
 import type { Brand, BrandType, BrandWorkflow, BrandProduct, Creator, Content, ContentSched, Deal, DealType, Contract, Assignment, BestWork } from "@/lib/types";
 import { Avatar } from "./Avatar";
 import { Modal, Field, inp } from "./Modal";
@@ -16,6 +16,7 @@ import { SECONDARY_SCOPE_LABEL } from "@/lib/types";
 import { isMaster, displayId } from "@/lib/roles";
 import { T, getLang } from "@/lib/i18n";
 import { BrandBillingView } from "./BrandBilling";
+import { RowMenu } from "./RowMenu";
 import { loadMyAllocations, ALLOC_LABEL, type Allocation } from "@/lib/billing";
 
 export interface Bundle {
@@ -627,12 +628,14 @@ function BrandAdmin({ d, month }: { d: Bundle; month: string }) {
             <td className="num">{mQuota != null ? `${mQuota}${T("건")}` : "—"}{mc && <span style={{ color: "var(--accent-ink)", fontSize: 10, marginLeft: 4 }}>●</span>}</td>
             <td className="num">{b.brandType === "kogs" ? <span style={{ color: "var(--faint)" }}>{T("KOGS 무상")}</span> : mAmount != null ? yen(mAmount) : "—"}</td>
             <td className="num" style={{ color: "var(--muted)" }}>{period(b)}</td>
-            <td style={{ color: "var(--muted)" }}>{b.domainAllowlist?.length ? b.domainAllowlist.join(", ") : "—"}</td>
+            <td className="wt-long" style={{ color: "var(--muted)", maxWidth: 200 }}><div className="clamp2" title={b.domainAllowlist?.join(", ")}>{b.domainAllowlist?.length ? b.domainAllowlist.join(", ") : "—"}</div></td>
             <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
-              <button className="btn" style={{ padding: "6px 11px", fontSize: 12, marginRight: 6 }} onClick={() => setMonthly(b)}>{T("월별")}</button>
-              <button className="btn" style={{ padding: "6px 11px", fontSize: 12, marginRight: 6 }} onClick={() => setProducts(b)}>{T("상품")}</button>
-              <button className="btn" style={{ padding: "6px 11px", fontSize: 12, marginRight: 6 }} onClick={() => setOrient(b)}>📋 {T("오리엔시트")}</button>
-              <button className="btn" style={{ padding: "6px 11px", fontSize: 12 }} onClick={() => setEdit(b)}>{T("수정")}</button></td>
+              <button className="btn" style={{ padding: "5px 10px", fontSize: 12, marginRight: 2 }} onClick={() => setMonthly(b)}>{T("월별")}</button>
+              <RowMenu items={[
+                { label: T("상품"), onClick: () => setProducts(b) },
+                { label: `📋 ${T("오리엔시트")}`, onClick: () => setOrient(b) },
+                { label: T("수정"), onClick: () => setEdit(b) },
+              ]} /></td>
           </tr>
         ); })}
       </tbody></table></div>}
@@ -1456,22 +1459,6 @@ function TapDate({ value, label, onChange }: { value?: string | null; label: str
       onChange={(e) => onChange(e.target.value)} />
   </label>;
 }
-// 줄 끝 「…」 메뉴 (삭제 버튼을 평소엔 숨김)
-function RowMenu({ onDelete }: { onDelete: () => void }) {
-  const [open, setOpen] = useState(false);
-  const ref = useRef<HTMLSpanElement>(null);
-  useEffect(() => {
-    if (!open) return;
-    const close = (e: MouseEvent) => { if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false); };
-    document.addEventListener("mousedown", close);
-    return () => document.removeEventListener("mousedown", close);
-  }, [open]);
-  return <span className="sb-menu" ref={ref}>
-    <button type="button" className="sb-more" aria-label={T("더보기")} aria-expanded={open} onClick={() => setOpen((o) => !o)}>…</button>
-    {open && <span className="sb-pop"><button type="button" onClick={() => { setOpen(false); onDelete(); }}>{T("삭제")}</button></span>}
-  </span>;
-}
-
 function ScheduleEditor({ d, creatorName, brandName, readonly, includeDeals, month }: { d: Bundle; creatorName?: string; brandName?: string; readonly?: boolean; includeDeals?: boolean; month?: string }) {
   const [, setTick] = useState(0);
   const [fBrand, setFBrand] = useState(""); const [fCreator, setFCreator] = useState("");
@@ -1736,7 +1723,7 @@ function ScheduleEditor({ d, creatorName, brandName, readonly, includeDeals, mon
               </select></label>;
             })()}</td>
             <td><ContentActions c={r.content} /></td>
-            {!readonly && <td style={{ textAlign: "right" }}>{r.type === "brand" ? <RowMenu onDelete={() => del(r)} /> : null}</td>}
+            {!readonly && <td style={{ textAlign: "right" }}>{r.type === "brand" ? <RowMenu items={[{ label: T("삭제"), danger: true, onClick: () => del(r) }]} /> : null}</td>}
           </tr>
           </Fragment>);
         })}
@@ -2501,7 +2488,7 @@ export function DealList({ deals, contents, readonly, creators, channel = "cc" }
        effView === "list" ? (
         <div className="tablewrap"><table><thead><tr>
           {!readonly && <th style={{ width: 34 }}><input type="checkbox" checked={allChecked} onChange={() => setSel(allChecked ? new Set() : new Set(list.map((dl) => dl.id)))} aria-label={T("전체 선택")} /></th>}
-          <th>{T("번호")}</th><th>{T("인입일")}</th><th>{T("납기")}</th><th>{T("안건")}</th><th>{T("의뢰사")}</th><th>{T("크리에이터")}</th><th>{T("담당")}</th><th>{T("단계")}</th><th>{T("PR 비용")}</th><th>{T("대시보드")}</th>{!readonly && <th></th>}
+          <th>{T("번호")}</th><th>{T("인입일")}</th><th>{T("납기")}</th><th>{T("안건")}</th><th>{T("의뢰사")}</th><th>{T("크리에이터")}</th><th>{T("담당")}</th><th>{T("단계")}</th><th>{T("PR 비용")}</th>{readonly ? <th>{T("대시보드")}</th> : <th></th>}
         </tr></thead><tbody>
           {list.map((dl) => (
             <tr key={dl.id} style={{ ...(!readonly && sel.has(dl.id) ? { background: "var(--accent-weak)" } : {}), ...(dl.droppedAt ? { opacity: 0.5 } : {}) }}>
@@ -2509,24 +2496,33 @@ export function DealList({ deals, contents, readonly, creators, channel = "cc" }
               <td className="num" style={{ color: "var(--faint)", whiteSpace: "nowrap", fontWeight: 600 }}>{prNo(dl)}</td>
               <td className="num" style={{ color: "var(--muted)", whiteSpace: "nowrap" }}>{ymd(dl.receivedDate)}</td>
               <td className="num" style={{ color: "var(--muted)", whiteSpace: "nowrap" }}>{ymd(dl.dueDate)}</td>
-              <td style={{ maxWidth: 340, cursor: readonly ? "default" : "pointer" }} onClick={() => !readonly && setEdit(dl)} title={dl.title}>
-                <div style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0 }}>
+              {/* 안건 칸: 최대 폭 + 2줄까지 (넘치면 …), 배지는 제목 위 한 줄 */}
+              <td className="wt-long" style={{ maxWidth: 260, minWidth: 160, cursor: readonly ? "default" : "pointer" }} onClick={() => !readonly && setEdit(dl)} title={dl.title}>
+                {(dl.droppedAt || isDone(dl) || dl.type === "ahchannel") && <div style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 2 }}>
                   <DroppedBadge dl={dl} />
                   {isDone(dl) && <span className="pill p-ok" style={{ fontSize: 10, flex: "none" }}><span className="d" />{T("완료")}</span>}
-                  <b style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", minWidth: 0 }}>{dl.title}</b>
-                  <span className={`chip ${dl.type === "ahchannel" ? "p-acc" : ""}`} style={{ flex: "none" }}>{dl.type === "ahchannel" ? "ah!channel" : T("개별")}</span>
-                </div>
+                  {dl.type === "ahchannel" && <span className="chip p-acc" style={{ flex: "none" }}>ah!channel</span>}
+                </div>}
+                <b className="clamp2">{dl.title}</b>
               </td>
-              <td style={{ color: "var(--muted)", maxWidth: 150, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={dl.client}>{dl.client}</td>
+              <td className="wt-long" style={{ color: "var(--muted)", maxWidth: 150 }} title={dl.client}><div className="clamp2">{dl.client}</div></td>
               <td>{withCode(dl.creatorName)}</td>
               <td style={{ color: "var(--muted)" }}>{dl.manager}</td>
               <td><span className={`pill ${dl.step >= 4 ? "p-ok" : "p-plan"}`}><span className="d" />{STEPS[dl.step]}</span></td>
               <td className="num">{yen(dl.fee)}</td>
-              <td style={{ whiteSpace: "nowrap" }}><DashBtn dl={dl} /></td>
+              {readonly && <td style={{ whiteSpace: "nowrap" }}><DashBtn dl={dl} /></td>}
+              {/* 「다음 →」만 밖에, 대시보드·수정·見送り는 「…」 메뉴 안으로 */}
               {!readonly && <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
-                {dl.step < 8 && !dl.droppedAt && <button className="btn sm" style={{ marginRight: 6 }} onClick={() => { dl.step++; setTick((t) => t + 1); setDealStep(dl.id, dl.step, dl.step - 1).catch(() => { }); }}>{T("다음")} →</button>}
-                <button className="btn sm" style={{ marginRight: 6 }} onClick={() => setEdit(dl)}>{T("수정")}</button>
-                <DropBtn dl={dl} />
+                {dl.step < 8 && !dl.droppedAt && <button className="btn sm" style={{ marginRight: 2 }} onClick={() => { dl.step++; setTick((t) => t + 1); setDealStep(dl.id, dl.step, dl.step - 1).catch(() => { }); }}>{T("다음")} →</button>}
+                <RowMenu items={[
+                  dl.shareToken
+                    ? { label: `🔗 ${T("대시보드")}`, href: `/pr/${dl.shareToken}`, title: T("의뢰사 공유 대시보드") }
+                    : { label: `🔗 ${T("대시보드")}`, onClick: () => shareOpen(dl), title: T("의뢰사 공유 대시보드") },
+                  { label: T("수정"), onClick: () => setEdit(dl) },
+                  dl.droppedAt
+                    ? { label: `↩ ${T("되돌리기")}`, disabled: busyDrop === dl.id, onClick: () => undropDeal(dl) }
+                    : { label: T("見送り/드랍"), disabled: busyDrop === dl.id, onClick: () => dropDeal(dl), title: T("삭제하지 않고 진행 중 목록에서 빼요") },
+                ]} />
               </td>}
             </tr>
           ))}
@@ -2872,15 +2868,18 @@ function ClientsTable({ d }: { d: Bundle }) {
       </tr></thead><tbody>
         {list.map((c) => (
           <tr key={c.id}>
-            <td><b style={{ cursor: "pointer" }} onClick={() => setEdit(c)}>{c.name}</b>{c.memo && <div style={{ fontSize: 11.5, color: "var(--faint)", marginTop: 2 }}>{c.memo}</div>}</td>
-            <td style={{ color: "var(--muted)" }}>{c.contactPerson || "—"}</td>
-            <td style={{ color: "var(--muted)" }}>{c.email ? <a href={`mailto:${c.email}`}>{c.email}</a> : "—"}</td>
+            {/* 긴 이름·메모는 최대 폭 + 2줄까지 (넘치면 …, 마우스를 올리면 전체) */}
+            <td className="wt-long" style={{ maxWidth: 280, minWidth: 160 }}><b className="clamp2" style={{ cursor: "pointer" }} onClick={() => setEdit(c)} title={c.name}>{c.name}</b>{c.memo && <div className="clamp2" style={{ fontSize: 11.5, color: "var(--faint)", marginTop: 2 }} title={c.memo}>{c.memo}</div>}</td>
+            <td className="wt-long" style={{ color: "var(--muted)", maxWidth: 140 }}><div className="clamp2">{c.contactPerson || "—"}</div></td>
+            <td className="wt-long" style={{ color: "var(--muted)", maxWidth: 220 }}>{c.email ? <a className="clamp1" href={`mailto:${c.email}`} title={c.email}>{c.email}</a> : "—"}</td>
             <td className="num" style={{ color: "var(--muted)", whiteSpace: "nowrap" }}>{c.phone || "—"}</td>
-            <td style={{ color: "var(--faint)" }}>{c.domain || "—"}</td>
+            <td className="wt-long" style={{ color: "var(--faint)", maxWidth: 180 }}><div className="clamp2" title={c.domain ?? undefined}>{c.domain || "—"}</div></td>
             <td className="num">{dealCount(c.name) || "—"}</td>
             <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
-              <button className="btn sm" style={{ marginRight: 6 }} onClick={() => setEdit(c)}>{T("수정")}</button>
-              <button className="btn sm" style={{ color: "var(--critical)", borderColor: "var(--critical)" }} onClick={() => del(c)}>{T("삭제")}</button>
+              <RowMenu items={[
+                { label: T("수정"), onClick: () => setEdit(c) },
+                { label: T("삭제"), danger: true, onClick: () => del(c) },
+              ]} />
             </td>
           </tr>
         ))}

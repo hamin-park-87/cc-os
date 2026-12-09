@@ -65,6 +65,9 @@ const BOT_NAV: Record<string, { key: string; label: string; icon: string }[]> = 
     { key: "ah-deals", label: "PR 안건", icon: "📥" },
   ],
 };
+// 표가 넓은 관리자 화면 — PC에서 가운데 1180px 폭 제한을 풀고 전체 폭 사용
+const WIDE_PANES = new Set(["a-schedule", "a-clients", "a-deals", "a-deals-ah", "a-brands", "a-billing"]);
+
 // 외부 링크 탭 — 내부 뷰(pane)가 아니라 새 탭으로 여는 바로가기. 역할별로 노출.
 const AH_DASHBOARD_URL = "https://script.google.com/a/macros/81degree.com/s/AKfycbx--gbEAOE_ggageEJi7m4exIP_cAt6BBj9WtqkU5EBazPpJua5vxjhP26_QrVtFbzn0w/exec";
 const EXTERNAL_NAV: Record<string, { label: string; url: string }[]> = {
@@ -265,7 +268,7 @@ export function AppShell({ session, onLogout }: { session: Session; onLogout: ()
           <button className="iconbtn tb-pc" title="테마" onClick={toggleTheme}>◐</button>
           </div>
         </div>
-        <div className={`content${pane === "a-schedule" ? " content-wide" : ""}`}>
+        <div className={`content${WIDE_PANES.has(pane) ? " content-wide" : ""}`}>
           {viewAs && <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "10px 14px", marginBottom: 14, borderRadius: 10, background: "var(--accent-weak)", borderLeft: "3px solid var(--accent)", fontSize: 13 }}>
             <span>🔎 <b>{t(ROLE_LABEL[effRole], lang)}</b> {t("어드민으로 보는 중", lang)}: <b>{viewAs.scope}</b></span>
             <button className="btn sm" style={{ marginLeft: "auto" }} onClick={() => enterViewAs(null)}>← {t("관리자로 돌아가기", lang)}</button>
