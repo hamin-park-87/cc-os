@@ -15,6 +15,8 @@ import { getClients, saveClient, deleteClient } from "@/lib/data/writes";
 import { SECONDARY_SCOPE_LABEL } from "@/lib/types";
 import { isMaster, displayId } from "@/lib/roles";
 import { T, getLang } from "@/lib/i18n";
+import { BrandBillingView } from "./BrandBilling";
+import { loadMyAllocations, ALLOC_LABEL, type Allocation } from "@/lib/billing";
 
 export interface Bundle {
   brands: Brand[]; creators: Creator[]; contents: Content[];
@@ -191,6 +193,7 @@ export function AdminView({ pane, d, month, email, onNav }: { pane: string; d: B
   if (pane === "a-pr-inbox") return <PrInboxView />;
   if (pane === "a-clients") return <ClientsTable d={d} />;
   if (pane === "a-revenue") return <RevenueTable d={d} month={month} />;
+  if (pane === "a-billing") return <BrandBillingView brands={d.brands} creators={dNM.creators} contracts={d.contracts} month={month} />;
   if (pane === "a-payroll") return <PayrollView d={dNM} month={month} />;
   if (pane === "a-cost") return <CostTable creators={dNM.creators} />;
   if (pane === "a-insights") return <Insights creators={dNM.creators} contents={d.contents} onNav={onNav} />;
@@ -552,7 +555,6 @@ function BrandAdmin({ d, month }: { d: Bundle; month: string }) {
   const [edit, setEdit] = useState<Brand | null | undefined>(undefined);
   const [products, setProducts] = useState<Brand | null>(null);
   const [monthly, setMonthly] = useState<Brand | null>(null);
-  const [invoice, setInvoice] = useState<Brand | null>(null);
   const [orient, setOrient] = useState<Brand | null>(null);
   const [sel, setSel] = useState<Set<string>>(new Set());
   const [sortBy, setSortBy] = useState<"code" | "name" | "period" | "amount">("code");
@@ -607,7 +609,6 @@ function BrandAdmin({ d, month }: { d: Bundle; month: string }) {
             <td className="num" style={{ color: "var(--muted)" }}>{period(b)}</td>
             <td style={{ color: "var(--muted)" }}>{b.domainAllowlist?.length ? b.domainAllowlist.join(", ") : "—"}</td>
             <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
-              <button className="btn" style={{ padding: "6px 11px", fontSize: 12, marginRight: 6 }} onClick={() => setInvoice(b)}>{T("인보이스")}</button>
               <button className="btn" style={{ padding: "6px 11px", fontSize: 12, marginRight: 6 }} onClick={() => setMonthly(b)}>{T("월별")}</button>
               <button className="btn" style={{ padding: "6px 11px", fontSize: 12, marginRight: 6 }} onClick={() => setProducts(b)}>{T("상품")}</button>
               <button className="btn" style={{ padding: "6px 11px", fontSize: 12, marginRight: 6 }} onClick={() => setOrient(b)}>📋 {T("오리엔시트")}</button>
@@ -619,100 +620,11 @@ function BrandAdmin({ d, month }: { d: Bundle; month: string }) {
     {edit !== undefined && <BrandEditModal brand={edit} all={d.brands} onClose={() => setEdit(undefined)} onSaved={() => setTick((t) => t + 1)} />}
     {products && <BrandProductsModal brand={products} brands={d.brands} onClose={() => setProducts(null)} />}
     {monthly && <BrandMonthlyModal brand={monthly} d={d} onClose={() => setMonthly(null)} onSaved={() => setTick((t) => t + 1)} />}
-    {invoice && <BrandInvoiceModal brand={invoice} d={d} initialMonth={month} onClose={() => setInvoice(null)} />}
     {orient && <Modal title={`${orient.name} · ${T("오리엔시트")}`} width={640} onClose={() => setOrient(null)}><OrientSheets d={d} mode="brand" scope={orient.name} month={month} /></Modal>}
   </>);
 }
 
-function BrandInvoiceModal({ brand, d, initialMonth, onClose }: { brand: Brand; d: Bundle; initialMonth: string; onClose: () => void }) {
-  const [month, setMonth] = useState(initialMonth);
-  const [sec, setSec] = useState<SecondaryReq[]>([]);
-  useEffect(() => { getSecondaryRequests().then(setSec).catch(() => setSec([])); }, []);
-  // 월 계약 (월별 우선 → 브랜드 기본값)
-  const mc = d.contracts.find((c) => c.brandId === brand.name && c.yearMonth === month);
-  const inPeriod = (!brand.contractStart || brand.contractStart <= month) && (!brand.contractEnd || brand.contractEnd >= month);
-  const amount = mc?.monthlyAmount ?? (inPeriod ? (brand.monthlyAmount ?? 0) : 0);
-  const quota = mc?.quota ?? (inPeriod ? (brand.monthlyQuota ?? 0) : 0);
-  // 이 브랜드 승인 2차 활용 (해당 월 or 기간 미지정)
-  const secItems = sec.filter((r) => r.status === "approved" && r.brandName === brand.name
-    && (!r.periodStart || String(r.periodStart).slice(0, 7) === month));
-  const secTotal = secItems.reduce((s, r) => s + r.fee, 0);
-  const grand = amount + secTotal;
-  const no = `INV-${month}-01`;
-  const today = new Date();
-  const dateStr = `${today.getMonth() + 1}/${today.getDate()}/${String(today.getFullYear()).slice(2)}`;
-  // 인보이스 라인: 월 계약 + 2차 활용 (Qty / Unit Price / Amount)
-  const lines: { desc: string; qty: number; unit: number }[] = [
-    { desc: `${month} ${T("콘텐츠 월 계약")}`, qty: quota || 1, unit: quota ? Math.round(amount / quota) : amount },
-    ...secItems.map((r) => ({ desc: `2차 활용 · ${r.product}`, qty: 1, unit: r.fee })),
-  ];
-  const th: React.CSSProperties = { background: "#1a1a1a", color: "#fff", padding: "7px 10px", fontSize: 12, textAlign: "left", fontWeight: 600 };
-  const td: React.CSSProperties = { padding: "8px 10px", fontSize: 12.5, borderBottom: "1px solid var(--border)" };
-  const rowL = (k: string, v: string) => <div style={{ display: "flex", fontSize: 12 }}><div style={{ width: 150, color: "var(--faint)", padding: "3px 0" }}>{k}</div><div style={{ flex: 1, padding: "3px 0" }}>{v}</div></div>;
-  return (
-    <Modal title={T("브랜드 인보이스")} onClose={onClose} width={640}
-      footer={<><button className="btn" onClick={onClose}>{T("닫기")}</button><button className="btn acc" onClick={() => window.print()}>{T("인쇄 / PDF 저장")}</button></>}>
-      <div className="filterbar" style={{ marginBottom: 12 }}>
-        <select value={month} onChange={(e) => setMonth(e.target.value)}>{ASSIGN_MONTHS.map((m) => <option key={m} value={m}>{m.slice(0, 4)}. {+m.slice(5)}{T("월")}</option>)}</select>
-      </div>
-      <div id="invoice" style={{ border: "1px solid var(--border)", borderRadius: 8, padding: 28, background: "#fff", color: "#111" }}>
-        <div style={{ textAlign: "center", fontSize: 26, fontWeight: 700, letterSpacing: 1, marginBottom: 18 }}>INVOICE</div>
-        {/* 발신 + 인보이스 정보 */}
-        <div style={{ display: "flex", justifyContent: "space-between", gap: 20, marginBottom: 16 }}>
-          <div style={{ fontSize: 12, lineHeight: 1.6 }}>
-            <div style={{ fontWeight: 700, fontSize: 15 }}>81degree Inc. <span style={{ color: "var(--accent)" }}>81°</span></div>
-            <div>MIEUX Shibuya Building 8F, 5-3 Maruyama-cho,</div>
-            <div>Shibuya-ku, Tokyo, Japan</div>
-            <div>Tel: +81-80-4209-7555</div>
-            <div>tehyoku@81degree.com | www.81degree.com</div>
-          </div>
-          <div style={{ fontSize: 12, minWidth: 200 }}>
-            {rowL("Invoice No.", no)}{rowL("Date", dateStr)}{rowL("Currency", "JPY (¥)")}
-          </div>
-        </div>
-        {/* BILL TO */}
-        <div style={{ background: "#1a1a1a", color: "#fff", padding: "5px 10px", fontSize: 12, fontWeight: 600, letterSpacing: 1 }}>BILL TO</div>
-        <div style={{ display: "flex", justifyContent: "space-between", gap: 20, padding: "10px 0 16px", fontSize: 12, lineHeight: 1.7 }}>
-          <div>
-            <div style={{ fontWeight: 700 }}>{brand.billCompany || brand.name}</div>
-            <div>{brand.billAddress || "—"}</div>
-            <div>Tel: {brand.billTel || "—"}{brand.billRep ? ` | Rep: ${brand.billRep}` : ""}</div>
-            {brand.billRegNo && <div>Biz Reg No: {brand.billRegNo}</div>}
-          </div>
-          <div style={{ minWidth: 200 }}>{rowL("Terms", "Upon receipt")}{rowL("Payment", "Int'l wire transfer")}</div>
-        </div>
-        {/* 항목 테이블 */}
-        <table style={{ width: "100%", borderCollapse: "collapse", marginBottom: 4 }}>
-          <thead><tr><th style={th}>Description</th><th style={{ ...th, textAlign: "center", width: 60 }}>Qty</th><th style={{ ...th, textAlign: "right", width: 110 }}>Unit Price</th><th style={{ ...th, textAlign: "right", width: 120 }}>Amount</th></tr></thead>
-          <tbody>
-            {lines.map((l, i) => <tr key={i}><td style={td}>{l.desc}</td><td style={{ ...td, textAlign: "center" }}>{l.qty}</td><td style={{ ...td, textAlign: "right" }}>{fmt(l.unit)}</td><td style={{ ...td, textAlign: "right" }}>{fmt(l.qty * l.unit)}</td></tr>)}
-          </tbody>
-        </table>
-        <div style={{ display: "flex", justifyContent: "space-between", background: "#1a1a1a", color: "#fff", padding: "8px 10px", fontSize: 13, fontWeight: 700, letterSpacing: 1 }}>
-          <span>AMOUNT DUE</span><span className="num">{yen(grand)}</span>
-        </div>
-        {/* PAYMENT INFORMATION */}
-        <div style={{ background: "#1a1a1a", color: "#fff", padding: "5px 10px", fontSize: 12, fontWeight: 600, letterSpacing: 1, marginTop: 16 }}>PAYMENT INFORMATION</div>
-        <div style={{ fontSize: 11.5, lineHeight: 1.9, padding: "8px 0" }}>
-          {rowL("Account Holder", "81DEGREE INC.")}
-          {rowL("Bank Name", "SHINHAN BANK JAPAN (SBJ Bank)")}
-          {rowL("Branch", "Tokyo Business Dept.")}
-          {rowL("Account No.", "10010076602")}
-          {rowL("SWIFT / BIC", "SHBKJPJX")}
-          {rowL("Bank Address", "Mita Belliu Bldg, 4F, 36-7, Shiba 5-Chome, Minato-ku, Tokyo, Japan")}
-          {rowL("Beneficiary Address", "MIEUX Shibuya Building 8F, 5-3 Maruyama-cho, Shibuya-ku, Tokyo, Japan")}
-          {rowL("E-mail", "sbj_8092@sbjbank.co.jp, tehyoku@81degree.com")}
-        </div>
-        <div style={{ fontSize: 11, color: "#555", marginTop: 6 }}>Please email the remittance slip to the address above when the transfer is made.</div>
-        <div style={{ textAlign: "right", marginTop: 20, fontSize: 12 }}>
-          <div style={{ color: "#555" }}>Authorized by</div>
-          <div style={{ fontWeight: 700, fontSize: 14 }}>Park Hamin</div>
-          <div style={{ color: "#555" }}>CEO, 81degree Inc.</div>
-        </div>
-      </div>
-    </Modal>
-  );
-}
+// 「인보이스」 버튼·화면은 실제 운영(번호 체계·은행)과 맞지 않아 3단계에서 숨김 → 청구 기록은 「브랜드 청구 현황」에서 관리
 
 function BrandMonthlyModal({ brand, d, onClose, onSaved }: { brand: Brand; d: Bundle; onClose: () => void; onSaved: () => void }) {
   const [, setT2] = useState(0);
@@ -3275,10 +3187,25 @@ function CreatorSettlement({ d, me, secReqs }: { d: Bundle; me: string; secReqs:
   const dealDone = (x: Deal) => x.step >= 8; // CC 입금 완료 = 크리에이터에게 실제 지급 완료
   const dealMonth = (x: Deal) => (x.uploadDate || x.dueDate || x.receivedDate || "").slice(0, 7);
   const myDeals = d.deals.filter((x) => x.creatorName === me && (!fMonth || dealMonth(x) === fMonth));
-  const mySec = secReqs.filter((r) => r.creatorName === me && r.status === "approved" && (!fMonth || (r.periodStart ?? "").slice(0, 7) === fMonth || !r.periodStart));
+  // 2차 활용·콜라보 수익: 브랜드 청구의 CC 몫(기본 50%) — 배분 기록(creator_allocations) 기준, 입금 확인 전에는 확정에 넣지 않음
+  const myId = d.creators.find((c) => c.name === me)?.id;
+  const [allocs, setAllocs] = useState<Allocation[] | null | undefined>(undefined); // undefined=불러오는 중, null=배분 기록 없음(DB 작업 전)
+  useEffect(() => { if (!myId) { setAllocs(null); return; } loadMyAllocations(myId).then(setAllocs).catch(() => setAllocs(null)); }, [myId]);
+  type SecRow = { id: string; no: string; title: string; brand: string; claim: number | null; ex: number; tax: number; total: number; status: string; done: boolean; pill: string };
+  const secRows: SecRow[] = allocs
+    ? allocs.filter((a) => a.status !== "excluded" && (!fMonth || a.yearMonth === fMonth)).map((a) => ({
+        id: a.id, no: a.ledgerNo, title: a.target ?? "", brand: a.brandLabel ?? "", claim: a.claimExTax, ex: a.allocExTax, tax: a.tax, total: a.allocTotal,
+        status: T(ALLOC_LABEL[a.status]) + (a.settlementRound ? ` · 第${a.settlementRound}回` : ""),
+        done: a.status === "eligible" || a.status === "paid_out",
+        pill: a.status === "paid_out" ? "p-ok" : a.status === "eligible" ? "p-acc" : a.status === "awaiting_payment" ? "p-warn" : "p-plan" }))
+    : secReqs.filter((r) => r.creatorName === me && r.status === "approved" && (!fMonth || (r.periodStart ?? "").slice(0, 7) === fMonth || !r.periodStart)).map((r) => {
+        const ex = Math.round(r.fee * 0.5), tax = Math.round(ex * 0.1);   // 배분 기록 전: 50% 예상액, 입금 대기
+        return { id: r.id, no: "—", title: `${r.product} · ${T(SECONDARY_SCOPE_LABEL[r.scope])}`, brand: r.brandName, claim: r.fee, ex, tax, total: ex + tax,
+          status: T("입금 대기 (예상)"), done: false, pill: "p-warn" };
+      });
   const prTotal = myDeals.filter((x) => x.step >= 4).reduce((s, x) => s + dealNet(x), 0);
-  const secTotal = mySec.reduce((s, r) => s + r.fee, 0);
-  const confirmed = myDeals.filter(dealDone).reduce((s, x) => s + dealNet(x), 0) + secTotal;
+  const secTotal = secRows.reduce((s, r) => s + r.total, 0);
+  const confirmed = myDeals.filter(dealDone).reduce((s, x) => s + dealNet(x), 0) + secRows.filter((r) => r.done).reduce((s, r) => s + r.total, 0);
   const grand = prTotal + secTotal;
   const chk = (on: boolean) => <input type="checkbox" checked={on} readOnly style={{ pointerEvents: "none" }} />;
   return (<>
@@ -3310,19 +3237,21 @@ function CreatorSettlement({ d, me, secReqs }: { d: Bundle; me: string; secReqs:
               <td style={{ textAlign: "center" }}>{chk(dealDone(x))}</td></tr>
           ))}
         </tbody></table></div>}
-      <div className="sec-h"><h2>{T("2차 활용 정산")}</h2><span className="hint">{T("승인된 2차 활용 건")}</span></div>
-      {!mySec.length ? <div className="placeholder">{T("승인된 2차 활용이 없어요.")}</div> :
+      <div className="sec-h"><h2>{T("2차 활용 정산")}</h2><span className="hint">{T("브랜드 청구액의 내 몫 50% · 브랜드 입금 확인 후 확정")}</span></div>
+      {allocs === undefined ? <div className="placeholder">{T("불러오는 중…")}</div> : !secRows.length ? <div className="placeholder">{T("2차 활용 정산 건이 없어요.")}</div> :
         <div className="tablewrap"><table><thead><tr>
-          <th>{T("콘텐츠")}</th><th>{T("브랜드")}</th><th>{T("범위")}</th><th>{T("금액")}</th><th>{T("상태")}</th><th>{T("확인")}</th>
+          <th>{T("관리No")}</th><th>{T("내용")}</th><th>{T("브랜드")}</th><th>{T("청구액 (세전)")}</th><th>{T("내 몫 (세전)")}</th><th>{T("소비세")}</th><th>{T("내 몫 (세금 포함)")}</th><th>{T("상태")}</th><th>{T("확인")}</th>
         </tr></thead><tbody>
-          {mySec.map((r) => (
-            <tr key={r.id}><td><b>{r.product}</b></td><td>{r.brandName}</td>
-              <td>{T(SECONDARY_SCOPE_LABEL[r.scope])}</td>
-              <td className="num" style={{ fontWeight: 700, color: "var(--accent-ink)" }}>{yen(r.fee)}</td>
-              <td><span className="pill p-ok"><span className="d" />{T("승인")}</span></td>
-              <td style={{ textAlign: "center" }}>{chk(true)}</td></tr>
+          {secRows.map((r) => (
+            <tr key={r.id}><td className="num" style={{ color: "var(--faint)" }}>{r.no}</td><td><b>{r.title}</b></td><td>{r.brand}</td>
+              <td className="num" style={{ color: "var(--muted)" }}>{r.claim != null ? yen(r.claim) : "—"}</td>
+              <td className="num">{yen(r.ex)}</td><td className="num">{yen(r.tax)}</td>
+              <td className="num" style={{ fontWeight: 700, color: r.done ? "var(--accent-ink)" : "var(--muted)" }}>{yen(r.total)}</td>
+              <td><span className={`pill ${r.pill}`}><span className="d" />{r.status}</span></td>
+              <td style={{ textAlign: "center" }}>{chk(r.done)}</td></tr>
           ))}
         </tbody></table></div>}
+      {!allocs && secRows.length > 0 && <div style={{ fontSize: 11.5, color: "var(--faint)", marginTop: 6 }}>{T("배분 기록이 아직 없어 승인된 2차 활용의 50% 예상액을 보여드려요. 브랜드 입금이 확인되면 확정됩니다.")}</div>}
       <div style={{ display: "flex", justifyContent: "flex-end", gap: 24, marginTop: 14, fontSize: 14 }}>
         <span>{T("확정(체크) 합계")} <b className="num" style={{ color: "#3fb984" }}>{yen(confirmed)}</b></span>
         <span>{T("정산 예정 합계")} <b className="num" style={{ color: "var(--accent-ink)" }}>{yen(grand)}</b></span>
