@@ -59,7 +59,8 @@ YUTA 확인 답변을 반영한 설계안입니다. 반영은 단계마다 YUTA 
 
 - 브랜드가 cc-os에서 직접 신청하는 기능은 실제로 쓰인 적이 없습니다.
 - 81degree 관리자가 요청을 기록하는 방식으로 바꾸고, 브랜드 화면은 "진행 상황 보기"만 남깁니다.
-- 배분 규칙: 11월분 = 청구액(세전)×50% + 소비세, 12월분부터 = 입금액(세금 포함)×50%를 세전·소비세로 분할. 입금 확인 전에는 배분 대상 아님(관리자 선지급 예외만 허용, 사유 필수).
+- 배분 규칙(정산 회차 기준): 第1回(2026-12-10 지급) = 청구액(세전)×50% + 소비세, 第2回부터 = 입금액(세금 포함)×50%를 세전·소비세로 분할. 입금 확인 전에는 배분 대상 아님(관리자 선지급 예외만 허용, 사유 필수).
+- 第1回 선지급 예외: WHIPPED INV-20261130-004 6행(SEC-001·002·004·008·009·010), abib INV-20261127-001 2행(SEC-006·007). VIDIVICI(SEC-005)는 12/3 SBJ 입금 확인 후 정상 지급.
 
 ## 2. 단계별 구현 계획
 
@@ -68,7 +69,7 @@ YUTA 확인 답변을 반영한 설계안입니다. 반영은 단계마다 YUTA 
 | 0 | 보안 (위 0절) — **완료 (12/9)** | B | security_fix_1 → 배포 → security_fix_2 |
 | 1 | 12월 월별 계약 입력 — **완료 (12/9)** | 데이터 | `supabase/data_202612_contracts.sql` |
 | 2 | 브랜드 유형·진행 방식·청구처, 월별 계약 변경 이력(사유 필수), 0건 저장 버그·계약 리스크 수정 — **코드 작성 완료(12/9)** | B | `supabase/brand_type_step2.sql` (brands에 brand_type·workflow·billing_party, contracts에 note, 새 표 contract_changes, Optima 등록, romand 12월 11건) |
-| 3 | 브랜드 청구 현황 탭(KOGS 파견 인원 표 포함) + 배분 대상 + 입금 CSV 대조 함수, 크리에이터 정산 화면 50% 수정 | B | 새 표 brand_billings(줄 항목 lines 포함), creator_allocations, 함수 ccos_sync_billing_mark_paid |
+| 3 | 브랜드 청구 현황 탭(KOGS 파견 인원 표 포함) + 배분 대상 + 입금 CSV 대조 함수, 크리에이터 정산 화면 50% 수정 — **코드 작성 완료(12/9)** | B | `supabase/brand_billing_step3.sql` (새 표 brand_billings·billing_payments·kogs_staff·creator_allocations·billing_events, 함수 ccos_sync_billing_mark_paid·_undo_payment·_match·_open) → `supabase/brand_billing_step3_data.sql` (台帳 SEC-001~013 이관, KOGS 인원) |
 | 4 | 배정 확정·이력, 배정 공지 화면 | B | 새 표 assignment_months, assignment_changes |
 | 5 | 주소리스트 다운로드(서버, 기록 남김) + 발송 기록 | B | 새 표 shipments |
 | 6 | 8단계 제작 일정 + 브랜드 일정 템플릿·변경 승인 + strict 진행 방식 | B | contents.sched 확장, 새 표 schedule_templates, schedule_change_requests |
@@ -82,6 +83,16 @@ YUTA 확인 답변을 반영한 설계안입니다. 반영은 단계마다 YUTA 
 - 계약 리스크의 "배정 미달" 경고가 월별 계약이 아니라 브랜드 기본값만 봄.
 - 크리에이터 정산 화면이 2차 활용비를 100% 본인 몫으로 표시하고 입금 여부를 보지 않음.
 - "인보이스" 버튼은 실제 운영(번호 체계·은행)과 맞지 않음 → 3단계에서 숨김.
+
+### 3단계 운영 메모
+
+- 입금 처리는 `ccos_sync_billing_mark_paid` 한 곳에서만 합니다(관리자 화면 버튼도 같은 함수). 표를 직접 고쳐 입금 처리하면 DB가 막습니다.
+- 은행 CSV 대조 순서(Claude): `ccos_sync_billing_match([{date,name,amount,bank}, …])`로 후보 확인(읽기만) → `autoOk=true`(exact/combined)만 `ccos_sync_billing_mark_paid`로 기록 → 나머지(amount_diff·amount_only·none)는 목록으로 YUTA 확인.
+- 입금액이 청구 합계와 다르면 「확인 필요」로 남고, 화면의 「차이 확정」(사유 필수) 또는 「대조 취소」로 마무리합니다.
+- 배분 규칙은 정산 회차 기준: 第1回 = 청구액(세전)×50%+소비세(rule=claim, 이관 데이터), 第2回~ = 입금액(세금 포함)×50%를 세전(반올림 ×10/11)·소비세로 분할(rule=paid). 해외(SBJ) 입금도 같은 방식, 브랜드 청구서는 해외면 소비세 없음(`tax_applicable=false`).
+- 청구 줄마다 「배분 대상」 여부. 예: Optima ah!channel 줄은 배분 아님(미디어 매출).
+- 23yearsold 11월분(SEC-011~013)을 청구할 때는 줄마다 「台帳 연결」로 같은 SEC 번호를 골라야 중복 행이 생기지 않습니다.
+- 台帳(경리 관할)은 cc-os에서 고치지 않고, 「台帳 형식 CSV」로 내보내 전달합니다.
 
 ## 4. 확인 완료 (12/9)
 
