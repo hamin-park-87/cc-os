@@ -195,6 +195,15 @@
   .sched-board td,.sched-board th{padding:4px 12px}
   .sched-board input,.sched-board select{padding:3px 7px !important; font-size:12px}
   .sched-board .chip{padding:2px 8px}
+  /* 제작 일정(PC): 이 화면만 폭 제한 해제 + 콘텐츠 칸 2줄로 표 폭 축소 */
+  .content.content-wide{max-width:none}
+  .sched-board td,.sched-board th{padding:4px 8px}
+  .sched-board td.sb-title{padding-left:20px; white-space:normal; min-width:170px; max-width:230px}
+  .sched-board .sb-name{display:block; font-size:13px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+  .sched-board .sb-sub{display:flex; align-items:center; flex-wrap:wrap; row-gap:2px; margin-top:2px; font-size:11px; color:var(--muted)}
+  .sched-board .sb-brand{display:inline-flex; align-items:center; gap:4px; white-space:nowrap}
+  .sched-board .sb-brand .sw{width:7px; height:7px; border-radius:3px; display:inline-block}
+  .sched-board input[type=date]{width:118px}
   tbody tr:hover{background:var(--surface-2)}
   td.mx{text-align:center; font-family:var(--mono); font-weight:500}
   .cell{display:inline-grid; place-items:center; min-width:34px; height:24px; padding:0 4px; border-radius:6px; font-family:var(--mono); font-size:12px; font-weight:500}
