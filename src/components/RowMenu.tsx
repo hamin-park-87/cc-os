@@ -39,7 +39,7 @@ export function RowMenu({ items }: { items: (RowMenuItem | null | false | undefi
     setPos({ top: r.bottom + 4, right: Math.max(8, window.innerWidth - r.right) });
   }
   return <span className="rm" ref={wrap}>
-    <button type="button" className="rm-more" aria-label={T("더보기")} aria-haspopup="menu" aria-expanded={!!pos} onClick={toggle}>…</button>
+    <button type="button" className="rm-more" aria-label={T("더보기")} aria-haspopup="menu" aria-expanded={!!pos} onClick={toggle}>⋯</button>
     {pos && <span className="rm-pop" role="menu" style={{ top: pos.top, right: pos.right }}>
       {list.map((it, i) => it.href
         ? <a key={i} role="menuitem" className={`rm-item${it.danger ? " danger" : ""}`} href={it.href} target="_blank" rel="noreferrer" title={it.title} onClick={() => setPos(null)}>{it.label}</a>

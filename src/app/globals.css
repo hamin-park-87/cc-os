@@ -197,6 +197,7 @@
   .sched-board .chip{padding:2px 8px}
   /* 제작 일정(PC): 이 화면만 폭 제한 해제 + 콘텐츠 칸 2줄로 표 폭 축소 */
   .content.content-wide{max-width:none}
+  .content.content-mid{max-width:1440px}
   .sched-board td,.sched-board th{padding:4px 8px}
   .sched-board td.sb-title{padding-left:20px; white-space:normal; min-width:170px; max-width:230px}
   .sched-board .sb-name{display:block; font-size:13px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
@@ -238,9 +239,12 @@
   .clamp1{display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
   /* 넓은 표 화면(PC): 머리글은 제작 일정과 같은 13px·진하게, 칸 여백 축소, 긴 글자 칸은 줄바꿈 허용 */
   @media (min-width:861px){
-    .content-wide table th{font-size:13px; font-weight:700; color:var(--muted); text-transform:none; letter-spacing:0; white-space:normal; word-break:keep-all}
-    .content-wide table th,.content-wide table td{padding-left:9px; padding-right:9px}
-    .content-wide table td.wt-long{white-space:normal}
+    .content-tables table th{font-size:13px; font-weight:700; color:var(--muted); text-transform:none; letter-spacing:0; white-space:normal; word-break:keep-all}
+    .content-tables table th,.content-tables table td{padding-left:9px; padding-right:9px}
+    .content-tables table td.wt-long{white-space:normal}
+    /* 1440px 화면: 표를 억지로 늘리지 않고 내용 폭만큼 (넓은 모니터에서 칸 간격이 벌어지지 않게) */
+    .content-mid .tablewrap{width:fit-content; max-width:100%}
+    .content-mid table{width:auto; min-width:0}
   }
   tbody tr:hover{background:var(--surface-2)}
   td.mx{text-align:center; font-family:var(--mono); font-weight:500}
