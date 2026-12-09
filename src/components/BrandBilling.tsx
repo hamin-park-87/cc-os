@@ -7,6 +7,7 @@ import type { Brand, Creator, Contract } from "@/lib/types";
 import { Modal, Field, inp } from "./Modal";
 import { yen, fmt } from "@/lib/format";
 import { T } from "@/lib/i18n";
+import { RowMenu } from "./RowMenu";
 import {
   loadBillingData, saveBilling, deleteBilling, markPaid, undoPayment, saveKogsStaff, deleteKogsStaff, patchAllocation,
   kogsLines, nextMonth, localDate, ledgerCsv, downloadText, sampleBillingData, setSampleMode,
@@ -272,7 +273,7 @@ export function BrandBillingView({ brands, creators, contracts, month }: { brand
             <td className="num" style={{ fontWeight: 600 }}>{a.ledgerNo}</td>
             <td>{c ? <>{c.code && <span style={{ color: "var(--faint)", fontSize: 11 }}>{c.code} </span>}{c.name}</> : "—"}</td>
             <td style={{ fontSize: 12 }}>{a.brandLabel ?? (a.brandId ? brandById.get(a.brandId)?.name : "—")}<div style={{ color: "var(--faint)" }}>{a.billingNo ?? T("미청구")}</div></td>
-            <td style={{ fontSize: 12, maxWidth: 240 }}>{a.target}<div style={{ color: "var(--faint)", fontSize: 10.5 }}>{a.rule === "claim" ? T("청구액 기준 (第1回)") : T("입금액 기준")} · {a.ratio}%</div></td>
+            <td className="wt-long" style={{ fontSize: 12, maxWidth: 220 }}><div className="clamp2" title={a.target ?? undefined}>{a.target}</div><div style={{ color: "var(--faint)", fontSize: 10.5 }}>{a.rule === "claim" ? T("청구액 기준 (第1回)") : T("입금액 기준")} · {a.ratio}%</div></td>
             <td className="num">{a.claimExTax != null ? yen(a.claimExTax) : "—"}</td>
             <td className="num">{yen(a.allocExTax)}</td><td className="num">{yen(a.tax)}</td>
             <td className="num" style={{ fontWeight: 700 }}>{yen(a.allocTotal)}</td>
@@ -280,9 +281,12 @@ export function BrandBillingView({ brands, creators, contracts, month }: { brand
               {a.advance && <div style={{ fontSize: 10.5, color: "var(--warning)", marginTop: 2 }} title={a.advanceReason ?? ""}>{T("선지급 예외")}</div>}
               {a.paidOutOn && <div style={{ fontSize: 10.5, color: "var(--muted)" }}>{a.paidOutOn}</div>}</td>
             <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
-              {a.status !== "paid_out" && a.status !== "excluded" && a.status !== "eligible" && !a.advance && <button className="btn" style={{ ...sm, marginRight: 6 }} onClick={() => setAdvance(a)}>{T("선지급")}</button>}
-              {a.status !== "paid_out" && a.status !== "excluded" && <button className="btn" style={sm} onClick={() => exclude(a)}>{T("대상 외")}</button>}
-              {a.status === "excluded" && <button className="btn" style={sm} onClick={() => unexclude(a)}>{T("되돌리기")}</button>}
+              {/* 줄마다 버튼 대신 「…」 메뉴 (선지급·대상 외·되돌리기) */}
+              <RowMenu items={[
+                a.status !== "paid_out" && a.status !== "excluded" && a.status !== "eligible" && !a.advance && { label: T("선지급"), onClick: () => setAdvance(a) },
+                a.status !== "paid_out" && a.status !== "excluded" && { label: T("대상 외"), onClick: () => exclude(a) },
+                a.status === "excluded" && { label: T("되돌리기"), onClick: () => unexclude(a) },
+              ]} />
             </td>
           </tr>;
         })}
