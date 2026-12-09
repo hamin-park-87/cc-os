@@ -1,5 +1,5 @@
 "use client";
-import { useState, useEffect, useCallback, Fragment } from "react";
+import { useState, useEffect, useCallback, useRef, Fragment } from "react";
 import type { Brand, BrandType, BrandWorkflow, BrandProduct, Creator, Content, ContentSched, Deal, DealType, Contract, Assignment, BestWork } from "@/lib/types";
 import { Avatar } from "./Avatar";
 import { Modal, Field, inp } from "./Modal";
@@ -1445,12 +1445,44 @@ function ShipImport({ rows, onApplied }: { rows: ProdRow[]; onApplied: () => voi
   );
 }
 
+// 제작 일정 표(PC): 평소엔 「12/9」 글자, 누르면 그 자리에서 날짜 입력이 열림 (투명 날짜칸을 글자 위에 겹침)
+function TapDate({ value, label, onChange }: { value?: string | null; label: string; onChange?: (v: string) => void }) {
+  const txt = value ? `${+value.slice(5, 7)}/${+value.slice(8, 10)}` : "—";
+  const cls = `sb-date num${value ? "" : " empty"}`;
+  if (!onChange) return <span className={cls} title={value ?? undefined}>{txt}</span>;
+  return <label className={`sb-tap ${cls}`} title={value ?? label}>{txt}
+    <input type="date" value={value ?? ""} aria-label={label}
+      onClick={(e) => { try { (e.currentTarget as HTMLInputElement & { showPicker?: () => void }).showPicker?.(); } catch { /* noop */ } }}
+      onChange={(e) => onChange(e.target.value)} />
+  </label>;
+}
+// 줄 끝 「…」 메뉴 (삭제 버튼을 평소엔 숨김)
+function RowMenu({ onDelete }: { onDelete: () => void }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const close = (e: MouseEvent) => { if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false); };
+    document.addEventListener("mousedown", close);
+    return () => document.removeEventListener("mousedown", close);
+  }, [open]);
+  return <span className="sb-menu" ref={ref}>
+    <button type="button" className="sb-more" aria-label={T("더보기")} aria-expanded={open} onClick={() => setOpen((o) => !o)}>…</button>
+    {open && <span className="sb-pop"><button type="button" onClick={() => { setOpen(false); onDelete(); }}>{T("삭제")}</button></span>}
+  </span>;
+}
+
 function ScheduleEditor({ d, creatorName, brandName, readonly, includeDeals, month }: { d: Bundle; creatorName?: string; brandName?: string; readonly?: boolean; includeDeals?: boolean; month?: string }) {
   const [, setTick] = useState(0);
   const [fBrand, setFBrand] = useState(""); const [fCreator, setFCreator] = useState("");
   const [fType, setFType] = useState<"" | "brand" | "pr">(""); const [fStatus, setFStatus] = useState<"" | "up" | "plan">("");
   const [schedView, setSchedView] = useState<"board" | "calendar">("board"); // REQ-018: 보드/캘린더 전환
   const mobile = useIsMobile(); // 휴대폰 폭이면 표 대신 카드 (PC는 표 그대로)
+  // 표 머리글 고정(sticky) 위치 = 윗줄(topbar) 높이 바로 아래
+  useEffect(() => {
+    const set = () => { const tb = document.querySelector<HTMLElement>(".topbar"); document.documentElement.style.setProperty("--tb-h", `${tb?.offsetHeight ?? 0}px`); };
+    set(); window.addEventListener("resize", set); return () => window.removeEventListener("resize", set);
+  }, []);
   const groupByCreator = !creatorName;
   const today = localToday();
   const curMonth = today.slice(0, 7);
@@ -1560,7 +1592,6 @@ function ScheduleEditor({ d, creatorName, brandName, readonly, includeDeals, mon
     try { await deleteContent(r.content.id); const i = d.contents.indexOf(r.content); if (i >= 0) d.contents.splice(i, 1); setTick((t) => t + 1); }
     catch (e) { alert(T("삭제 실패: ") + (e as Error).message); }
   }
-  const stIn = { fontFamily: "var(--body)", fontSize: 12.5, padding: "5px 7px", borderRadius: 7, border: "1px solid var(--border)", background: "var(--surface)", color: "var(--ink)" } as const;
   return (<>
     <OrientBanner month={fMonth || curMonth} brandName={brandName} />
     {/* 요약 */}
@@ -1662,9 +1693,9 @@ function ScheduleEditor({ d, creatorName, brandName, readonly, includeDeals, mon
         })}
       </div>
     ) :
-      <div className="tablewrap"><table className="sched-board"><thead><tr>
+      <div className="tablewrap sb-wrap"><table className="sched-board"><thead><tr>
         <th>{T("콘텐츠")}</th><th>{T("구분")}</th>
-        {SCHED_STAGES.map((s) => <th key={s.k}>{T(s.label)}</th>)}<th>{T("상태")}</th><th>{T("콘텐츠")}</th>{!readonly && <th></th>}
+        {SCHED_STAGES.map((s) => <th key={s.k}>{T(s.label)}</th>)}<th>{T("상태")}</th><th>{T("투고 URL")}</th>{!readonly && <th></th>}
       </tr></thead><tbody>
         {items.map((r, i) => {
           const newGroup = groupByCreator && r.creatorName !== (i > 0 ? items[i - 1].creatorName : null);
@@ -1678,23 +1709,34 @@ function ScheduleEditor({ d, creatorName, brandName, readonly, includeDeals, mon
           <tr>
             {/* 콘텐츠 칸: 윗줄 제목 / 아랫줄 브랜드·샘플·일정 미정·지연 (PC 표 폭을 줄이기 위해 2줄) */}
             <td className="sb-title"><b className="sb-name" title={r.label}>{r.label}</b><div className="sb-sub">
-              {r.type === "brand" ? <span className="sb-brand"><span className="sw" style={{ background: BRAND_COLOR[r.target] ?? "var(--surface-3)" }} />{r.target}</span> : <span className="sb-brand">{r.target}</span>}
-              {r.content && (canEdit
-              ? <select value={r.content.sampleStatus ?? ""} onChange={(e) => setSampleStatus(r, e.target.value as "" | "received" | "waiting")} title={T("샘플 상태")} style={{ marginLeft: 8, fontSize: 10.5, padding: "1px 4px", borderRadius: 6, border: "1px solid var(--border)", background: "var(--surface)", color: r.content.sampleStatus === "waiting" ? "#d98a4a" : r.content.sampleStatus === "received" ? "var(--accent)" : "var(--faint)" }}>
+              <span className="sb-brand" title={r.target}>{r.type === "brand" && <span className="sw" style={{ background: BRAND_COLOR[r.target] ?? "var(--surface-3)" }} />}<span className="sb-brand-t">{r.target}</span></span>
+              {r.content && (() => {
+                const ss = r.content.sampleStatus ?? "";
+                const badge = <span className={`sb-badge ${ss === "waiting" ? "warn" : ss === "received" ? "ok" : ""}`}>📦 {ss === "received" ? T("샘플 수령 완료") : ss === "waiting" ? T("샘플 미수령") : T("샘플 미지정")}</span>;
+                if (!canEdit) return ss ? badge : null;
+                // 평소엔 작은 배지, 누르면 선택 상자가 열림 (투명 선택 상자를 배지 위에 겹침)
+                return <label className="sb-tap" title={T("샘플 상태")}>{badge}<select value={ss} onChange={(e) => setSampleStatus(r, e.target.value as "" | "received" | "waiting")} aria-label={T("샘플 상태")}>
                   <option value="">{T("샘플 미지정")}</option><option value="received">📦 {T("샘플 수령 완료")}</option><option value="waiting">📦 {T("샘플 미수령")}</option>
-                </select>
-              : (r.content.sampleStatus === "received" ? <span title={T("샘플 수령 완료")} style={{ marginLeft: 6 }}>📦</span> : r.content.sampleStatus === "waiting" ? <span title={T("샘플 미수령")} style={{ marginLeft: 6, fontSize: 10.5, color: "#d98a4a", fontWeight: 700 }}>📦 {T("샘플 미수령")}</span> : null))}{isDelay && (r.content?.sampleStatus === "waiting"
+                </select></label>;
+              })()}{isDelay && (r.content?.sampleStatus === "waiting"
               ? <span title={T("브랜드 샘플 미도착으로 지연 — CC 사유 아님")} style={{ marginLeft: 8, fontSize: 10.5, fontWeight: 800, color: "#d98a4a" }}>📦 {T("샘플 미수령으로 지연")}</span>
               : <span style={{ marginLeft: 8, fontSize: 10.5, fontWeight: 800, color: "var(--critical)" }}>{T("지연")}</span>)}{noDates && <span style={{ marginLeft: 8, fontSize: 10.5, fontWeight: 700, color: "var(--faint)" }}>{T("일정 미정")}</span>}</div></td>
             <td><span className="tag" style={{ fontSize: 10.5, fontWeight: 800, padding: "2px 7px", borderRadius: 6, background: r.type === "brand" ? "color-mix(in srgb,var(--accent) 18%,transparent)" : "color-mix(in srgb,#c9793a 20%,transparent)", color: r.type === "brand" ? "var(--accent)" : "#d98a4a" }}>{r.type === "brand" ? T("전략") : T("PR")}</span></td>
             {SCHED_STAGES.map((s) => <td key={s.k}>
-              {canEdit ? <input type="date" style={{ ...stIn, cursor: "pointer" }} value={r.sched[s.k as keyof ContentSched] ?? ""} onClick={(e) => { try { (e.currentTarget as HTMLInputElement & { showPicker?: () => void }).showPicker?.(); } catch { /* noop */ } }} onChange={(e) => setDate(r, s.k, e.target.value)} />
-                : <span className="num" style={{ color: r.sched[s.k as keyof ContentSched] ? "var(--ink)" : "var(--faint)" }}>{r.sched[s.k as keyof ContentSched] || "—"}</span>}
+              <TapDate value={r.sched[s.k as keyof ContentSched]} label={T(s.label)} onChange={canEdit ? (v) => setDate(r, s.k, v) : undefined} />
             </td>)}
-            <td>{(canEdit && r.type === "brand") ? <select style={stIn} value={r.uploaded ? "uploaded" : "planned"} onChange={(e) => setStatus(r, e.target.value)}><option value="planned">{T("예정")}</option><option value="uploaded">{T("업로드")}</option></select>
-              : <span className={`pill ${r.uploaded ? "p-ok" : "p-plan"}`}><span className="d" />{r.uploaded ? T("업로드") : (r.type === "pr" ? (r.stepLabel ?? T("예정")) : T("예정"))}</span>}</td>
+            <td>{(() => {
+              if (r.type !== "brand") return <span className={`pill ${r.uploaded ? "p-ok" : "p-plan"}`}><span className="d" />{r.uploaded ? T("업로드") : (r.stepLabel ?? T("예정"))}</span>;
+              // 예정 / 진행중(기획·촬영·편집 날짜가 오늘 이전) / 완료(업로드)
+              const started = !r.uploaded && [r.sched.plan, r.sched.shoot, r.sched.edit, r.sched.upload].some((x) => x && x <= today);
+              const pill = <span className={`pill ${r.uploaded ? "p-ok" : started ? "p-acc" : "p-plan"}`}><span className="d" />{r.uploaded ? T("완료") : started ? T("진행중") : T("예정")}{canEdit && <span className="sb-caret">▾</span>}</span>;
+              if (!canEdit) return pill;
+              return <label className="sb-tap" title={T("상태")}>{pill}<select value={r.uploaded ? "uploaded" : "planned"} onChange={(e) => setStatus(r, e.target.value)} aria-label={T("상태")}>
+                <option value="planned">{started ? T("진행중") : T("예정")}</option><option value="uploaded">{T("완료")} ({T("업로드")})</option>
+              </select></label>;
+            })()}</td>
             <td><ContentActions c={r.content} /></td>
-            {!readonly && <td style={{ textAlign: "right" }}>{r.type === "brand" ? <button className="btn" style={{ padding: "5px 9px", fontSize: 11.5, color: "var(--critical)", borderColor: "var(--critical)" }} onClick={() => del(r)}>{T("삭제")}</button> : null}</td>}
+            {!readonly && <td style={{ textAlign: "right" }}>{r.type === "brand" ? <RowMenu onDelete={() => del(r)} /> : null}</td>}
           </tr>
           </Fragment>);
         })}
