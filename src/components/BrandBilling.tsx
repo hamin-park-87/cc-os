@@ -20,6 +20,16 @@ const sm: React.CSSProperties = { padding: "5px 9px", fontSize: 12 };
 const grid2: React.CSSProperties = { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: "0 14px" };
 const monthLabel = (m: string) => `${m.slice(0, 4)}. ${+m.slice(5)}${T("월")}`;
 
+// 청구 기본값: 브랜드에 정해 둔 값 → (없으면) 그 브랜드 직전 청구 기록 → 국내 기본(GMO·소비세 10%·일문)
+function brandDefaults(b: Brand | undefined, prev?: BrandBilling) {
+  return {
+    bank: b?.billBank ?? prev?.bank ?? "GMO",
+    taxApplicable: b?.billTaxApplicable ?? prev?.taxApplicable ?? true,
+    docLang: b?.billDocLang ?? prev?.docLang ?? ("ja" as const),
+    payerKana: (b?.billPayerKana?.length ? b.billPayerKana.join("; ") : null) ?? prev?.payerKana ?? null,
+  };
+}
+
 function Pill({ cls, children }: { cls: string; children: React.ReactNode }) {
   return <span className={`pill ${cls}`}><span className="d" />{children}</span>;
 }
@@ -92,7 +102,7 @@ export function BrandBillingView({ brands, creators, contracts, month }: { brand
     const prev = billings.find((x) => x.brandId === b.id);
     setEdit({ isNew: true, b: newBilling({
       brandId: b.id, party: b.billingParty ?? null, kind: b.brandType === "spot" ? "spot" : "monthly",
-      payerKana: prev?.payerKana ?? null, bank: prev?.bank ?? "GMO", taxApplicable: prev?.taxApplicable ?? true, docLang: prev?.docLang ?? "ja", sendVia: prev?.sendVia ?? "mail",
+      ...brandDefaults(b, prev), sendVia: prev?.sendVia ?? "mail",
       lines: expected ? [{ label: `${month} ${T("콘텐츠 월 계약")}`, qty: 1, unit: expected }] : [],
     }) });
   }
@@ -325,7 +335,12 @@ function BillingEditModal({ init, isNew, brands, creators, allocations, billings
       {locked && <div className="callout" style={{ background: "var(--surface-2)", marginBottom: 12 }}><div className="s">{T("입금 처리된(또는 확인 필요) 청구는 줄·금액을 바꿀 수 없어요. 고치려면 먼저 입금 처리를 취소하세요. 메모·발송 수단 등은 저장됩니다.")}</div></div>}
       <div style={grid2}>
         <Field label={T("청구번호")}><input style={inp} value={f.billingNo ?? ""} placeholder="INV-20261211-001" onChange={(e) => up("billingNo", e.target.value)} /></Field>
-        <Field label={T("브랜드")}><select style={inp} value={f.brandId ?? ""} onChange={(e) => up("brandId", e.target.value || null)}>
+        <Field label={T("브랜드")}><select style={inp} value={f.brandId ?? ""} onChange={(e) => {
+          const id = e.target.value || null;
+          if (!isNew || !id) { up("brandId", id); return; }
+          const br = brands.find((x) => x.id === id);   // 새 기록: 브랜드를 고르면 그 브랜드 청구 기본값으로
+          setF((x) => ({ ...x, brandId: id, party: x.party || br?.billingParty || null, ...brandDefaults(br, billings.find((y) => y.brandId === id)) }));
+        }}>
           <option value="">{T("(브랜드 아님 · 청구처만)")}</option>{brands.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}</select></Field>
         <Field label={T("청구처 (브랜드와 다를 때)")}><input style={inp} value={f.party ?? ""} placeholder={T("예: KOGS, 팀크리투스")} onChange={(e) => up("party", e.target.value)} /></Field>
         <Field label={T("귀속 월")}><input style={inp} value={f.yearMonth} placeholder="2026-12" onChange={(e) => up("yearMonth", e.target.value)} /></Field>
@@ -343,7 +358,7 @@ function BillingEditModal({ init, isNew, brands, creators, allocations, billings
           <option value="ja">{T("일문")}</option><option value="en">{T("영문")}</option></select></Field>
         <Field label={T("발송 수단")}><select style={inp} value={f.sendVia ?? ""} onChange={(e) => up("sendVia", (e.target.value || null) as BrandBilling["sendVia"])}>
           <option value="mail">{T("메일")}</option><option value="slack">Slack</option><option value="line">LINE</option><option value="">—</option></select></Field>
-        <Field label={T("입금자 이름 (카나) — 은행 CSV 대조용")}><input style={inp} value={f.payerKana ?? ""} placeholder="ｶ)ｾﾓｶﾝﾊﾟﾆｰ" onChange={(e) => up("payerKana", e.target.value)} /></Field>
+        <Field label={T("입금자 이름 — 은행 CSV 대조용 (여러 개면 ; 로 구분)")}><input style={inp} value={f.payerKana ?? ""} placeholder="ｶ)ｾﾓｶﾝﾊﾟﾆｰ" onChange={(e) => up("payerKana", e.target.value)} /></Field>
         <Field label={T("대체된 청구번호 (재발행 전 번호)")}><input style={inp} value={f.replacesNo ?? ""} onChange={(e) => up("replacesNo", e.target.value)} /></Field>
         <Field label={T("합산된 원본 청구번호 (쉼표로 구분)")}><input style={inp} value={f.mergedFromNos.join(", ")} placeholder="INV-20260901-001, INV-20261001-001"
           onChange={(e) => up("mergedFromNos", e.target.value.split(/[,\s、]+/).filter(Boolean))} /></Field>

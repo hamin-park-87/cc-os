@@ -730,6 +730,18 @@ function BrandEditModal({ brand, all, onClose, onSaved }: { brand: Brand | null;
         <Field label={T("대표자/담당자")}><input style={inp} placeholder="Kim Minwoo" value={f.billRep ?? ""} onChange={(e) => up("billRep", e.target.value)} /></Field>
       </div>
       <Field label={T("사업자 등록번호")}><input style={inp} placeholder="232-88-00610" value={f.billRegNo ?? ""} onChange={(e) => up("billRegNo", e.target.value)} /></Field>
+      <div style={{ fontSize: 12, fontWeight: 600, color: "var(--muted)", margin: "6px 0 8px" }}>{T("청구 기본값")} <span style={{ color: "var(--faint)", fontWeight: 400 }}>{T("(브랜드 청구 현황의 「+ 청구」가 이 값으로 시작)")}</span></div>
+      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: "0 14px" }}>
+        <Field label={T("받을 계좌")}><select style={inp} value={f.billBank ?? ""} onChange={(e) => up("billBank", e.target.value || null)}>
+          <option value="">—</option><option value="GMO">{T("GMO (국내)")}</option><option value="SBJ">{T("SBJ (해외)")}</option></select></Field>
+        <Field label={T("소비세")}><select style={inp} value={f.billTaxApplicable == null ? "" : f.billTaxApplicable ? "y" : "n"} onChange={(e) => up("billTaxApplicable", e.target.value === "" ? null : e.target.value === "y")}>
+          <option value="">—</option><option value="y">{T("대상 (10%)")}</option><option value="n">{T("없음 (해외)")}</option></select></Field>
+        <Field label={T("청구서 언어")}><select style={inp} value={f.billDocLang ?? ""} onChange={(e) => up("billDocLang", e.target.value || null)}>
+          <option value="">—</option><option value="ja">{T("일문")}</option><option value="en">{T("영문")}</option></select></Field>
+      </div>
+      <Field label={T("입금 명의 (은행 입금내역 표기 · 여러 개면 한 줄에 하나씩)")}>
+        <textarea style={{ ...inp, minHeight: 58, resize: "vertical" }} placeholder={"FOURCOMPANY CO., LTD.\nｶ)ﾌｫｰｶﾝﾊﾟﾆｰ"} value={(f.billPayerKana ?? []).join("\n")}
+          onChange={(e) => up("billPayerKana", e.target.value.split("\n"))} onBlur={(e) => up("billPayerKana", e.target.value.split("\n").map((x) => x.trim()).filter(Boolean))} /></Field>
       <div style={{ fontSize: 12, color: "var(--faint)" }}>{T("도메인을 넣으면 해당 브랜드 담당자가 그 이메일로 가입/로그인 시 자동으로 이 브랜드에 매칭됩니다.")}</div>
     </Modal>
   );

@@ -93,6 +93,9 @@ YUTA 확인 답변을 반영한 설계안입니다. 반영은 단계마다 YUTA 
 - 청구 줄마다 「배분 대상」 여부. 예: Optima ah!channel 줄은 배분 아님(미디어 매출).
 - 23yearsold 11월분(SEC-011~013)을 청구할 때는 줄마다 「台帳 연결」로 같은 SEC 번호를 골라야 중복 행이 생기지 않습니다.
 - 台帳(경리 관할)은 cc-os에서 고치지 않고, 「台帳 형식 CSV」로 내보내 전달합니다.
+- 청구서 발행 세션(자동화)은 `ccos_sync_billing_create(p jsonb)`로 청구 기록을 만듭니다. 같은 청구번호면 기존 기록을 돌려주고(`deduped`, 내용이 다르면 `differs`), 입금 관련 칸은 받지 않습니다. (`supabase/brand_billing_defaults.sql`)
+- 브랜드별 청구 기본값(`brands.bill_bank`·`bill_tax_applicable`·`bill_doc_lang`·`bill_payer_kana`)으로 「+ 청구」와 자동화가 시작합니다. 해외(SBJ·소비세 없음·영문): vidivici, whipped, Ameli, amuse, abib, naming, 23yearsold, Optima / KOGS는 국내(GMO·소비세 10%·일문).
+- 입금 명의는 여러 개 가능(배열). 23yearsold는 VIRAL X CO., LTD(8·9월)만 확인, Team Creatus 경유 입금 명의는 확인되면 브랜드 관리에서 한 줄 추가합니다. CSV 대조는 청구 기록의 이름(; 구분)과 브랜드 명의 중 하나라도 맞으면 후보로 잡습니다.
 
 ## 4. 확인 완료 (12/9)
 

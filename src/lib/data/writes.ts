@@ -58,6 +58,11 @@ function brandRow(b: Brand) {
     ...(b.brandType ? { brand_type: b.brandType } : {}),
     ...(b.workflow ? { workflow: b.workflow } : {}),
     ...(b.billingParty !== undefined ? { billing_party: b.billingParty || null } : {}),
+    // 청구 기본값: DB 칸이 생긴 뒤(값이 undefined가 아닐 때)만 저장
+    ...(b.billBank !== undefined ? { bill_bank: b.billBank || null } : {}),
+    ...(b.billTaxApplicable !== undefined ? { bill_tax_applicable: b.billTaxApplicable } : {}),
+    ...(b.billDocLang !== undefined ? { bill_doc_lang: b.billDocLang || null } : {}),
+    ...(b.billPayerKana !== undefined ? { bill_payer_kana: b.billPayerKana.map((x) => x.trim()).filter(Boolean) } : {}),
   };
 }
 export async function saveBrand(b: Brand, isNew: boolean): Promise<Brand> {

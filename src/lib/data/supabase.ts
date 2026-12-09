@@ -35,6 +35,7 @@ const mapBrand = (r: Row): Brand => ({
   monthlyQuota: r.monthly_quota, monthlyAmount: r.monthly_amount != null ? Number(r.monthly_amount) : null,
   billCompany: r.bill_company, billAddress: r.bill_address, billTel: r.bill_tel, billRep: r.bill_rep, billRegNo: r.bill_reg_no,
   brandType: r.brand_type ?? "paid", workflow: r.workflow ?? "normal", billingParty: r.billing_party ?? null,
+  billBank: r.bill_bank, billTaxApplicable: r.bill_tax_applicable, billDocLang: r.bill_doc_lang, billPayerKana: r.bill_payer_kana ?? undefined,
 });
 const mapCreator = (r: Row, ig?: Row): Creator => ({
   id: r.id, code: r.code, pic: r.pic, name: r.name, nameKanji: r.name_kanji, nameEn: r.name_en, addressEn: r.address_en, aliases: r.aliases ?? [], handle: r.handle, photoUrl: r.photo_url,

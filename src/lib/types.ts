@@ -41,6 +41,11 @@ export interface Brand {
   brandType?: BrandType;           // paid 유상 / kogs KOGS 무상 / spot 이벤트 단건
   workflow?: BrandWorkflow;        // normal / strict(정예부대: 전원·단계 필수)
   billingParty?: string | null;    // 실제 청구처 (브랜드와 다를 때, 예: 팀크리투스)
+  // 청구 기본값 (「+ 청구」 폼·청구서 발행 자동화가 이 값으로 시작). undefined = DB 칸 없음(SQL 실행 전)
+  billBank?: "GMO" | "SBJ" | null;      // 받을 계좌
+  billTaxApplicable?: boolean | null;  // 소비세 대상 (해외 = false)
+  billDocLang?: "ja" | "en" | null;    // 청구서 언어
+  billPayerKana?: string[];            // 은행 입금 명의 (여러 개)
 }
 export type BrandType = "paid" | "kogs" | "spot";
 export type BrandWorkflow = "normal" | "strict";
