@@ -26,7 +26,7 @@ YUTA 확인 답변을 반영한 설계안입니다. 반영은 단계마다 YUTA 
 ### 진행 방식 (`brands.workflow`)
 
 - normal: 일반 전략브랜드
-- strict (romand 정예부대): 81 크리에이터 전원 참여. 구성안 → 初稿 → 피드백 → 투고 단계를 모두 거쳐야 함. 단계 하나라도 승인되지 않으면 다음 단계로 못 넘어감.
+- strict (romand 정예부대): 소속 CC 전원(현재 11명) 참여. 구성안 → 初稿 → 피드백 → 투고 단계를 모두 거쳐야 함. 단계 하나라도 승인되지 않으면 다음 단계로 못 넘어감.
 
 ### 이월 (carryover)
 
@@ -37,18 +37,21 @@ YUTA 확인 답변을 반영한 설계안입니다. 반영은 단계마다 YUTA 
 ### KOGS 월 수수료
 
 - 매월 청구합니다. 번호 No.YYYYMMDD-001, GMO 계좌, 지급기한 익월 10일.
+- 인원별 수수료는 "KOGS 파견 인원" 표(이름, 월 수수료, 시작일, 종료일)로 관리하고, 청구 줄은 이 표에서 일할 계산해 만듭니다.
 - 청구 내용 (11월분 예): 기본 업무위탁수수료 5,000,000 + 인원별 수수료(イ・サンス 700,000, イ・スンファン 500,000). 시작·종료 월은 일할 계산.
 - cc-os에는 "줄(항목)" 단위로 기록합니다. 청구서 발행은 청구서 세션 담당.
 
 ### Optima (spot)
 
-- 한국·신오쿠보 약국 소개 영상 촬영. 인당 보수 지원(기본 10만엔/인), 매달 있지 않음.
-- 12월: 12/11(금) 신오쿠보점, 미디어팀 + momo + merumi, 합계 40만엔.
-- "이벤트 회차" 단위로 참가자·보수·청구·입금을 기록합니다.
+- 한국·신오쿠보 약국 소개 영상 촬영. 인당 10만엔 지원, 매달 있지 않음.
+- **청구처는 팀크리투스(Team Creatus)** — 23yearsold 청구서와 함께 발행합니다(23yearsold와 엮여 있음). `brands.billing_party`에 기록.
+- 12월(12/11 신오쿠보점): 청구 40만엔 = ah!channel(미디어팀) 20만엔 + MERUMI 10만엔 + MOMO 10만엔.
+  CC 몫은 50% 배분 → MERUMI·MOMO 각 5만엔 지급. ah!channel 20만엔은 미디어 사업 매출.
+- "이벤트 회차" 단위로 참가자·청구액·배분액(50%)·청구·입금을 기록합니다.
 
 ### 입금 확인
 
-- YUTA가 은행 입금내역 CSV(GMO·SBJ)를 정기적으로 전달 → Claude가 송금처 이름·입금액을 cc-os 청구 기록과 대조해 입금 처리.
+- YUTA가 매월 급여일(10일) 3일 전쯤 은행 입금내역 CSV(GMO·SBJ)를 전달 (매월 7일 리마인드 예약됨) → Claude가 송금처 이름·입금액을 cc-os 청구 기록과 대조해 입금 처리.
 - 자동화 규칙에 따라 `ccos_sync_*` 함수(예: `ccos_sync_billing_mark_paid`)로만 기록합니다. 대조가 애매한 건은 목록으로 YUTA에게 확인받습니다.
 - 청구 기록마다 "입금자 이름(카나)" 칸을 두어 대조 정확도를 높입니다 (예: 송금대행, 영문 회사명).
 
@@ -62,10 +65,10 @@ YUTA 확인 답변을 반영한 설계안입니다. 반영은 단계마다 YUTA 
 
 | 단계 | 내용 | 구분 | 데이터 변경 |
 |---|---|---|---|
-| 0 | 보안 (위 0절) | B | security_fix_1 → 배포 → security_fix_2 |
-| 1 | 12월 월별 계약 입력 | 데이터 | `supabase/data_202612_contracts.sql` |
-| 2 | 브랜드 유형·진행 방식, 월별 계약 변경 이력, 이월 표시, 계약 리스크가 월별 계약을 보도록 수정 | B | brands에 brand_type·workflow, contracts에 status·note, contents에 carryover_from, 새 표 contract_changes |
-| 3 | 브랜드 청구 현황 탭 + 배분 대상 + 입금 CSV 대조 함수, 크리에이터 정산 화면 50% 수정 | B | 새 표 brand_billings(줄 항목 lines 포함), creator_allocations, 함수 ccos_sync_billing_mark_paid |
+| 0 | 보안 (위 0절) — **완료 (12/9)** | B | security_fix_1 → 배포 → security_fix_2 |
+| 1 | 12월 월별 계약 입력 — **완료 (12/9)** | 데이터 | `supabase/data_202612_contracts.sql` |
+| 2 | 브랜드 유형·진행 방식·청구처, 월별 계약 변경 이력(사유 필수), 0건 저장 버그·계약 리스크 수정 — **코드 작성 완료(12/9)** | B | `supabase/brand_type_step2.sql` (brands에 brand_type·workflow·billing_party, contracts에 note, 새 표 contract_changes, Optima 등록, romand 12월 11건) |
+| 3 | 브랜드 청구 현황 탭(KOGS 파견 인원 표 포함) + 배분 대상 + 입금 CSV 대조 함수, 크리에이터 정산 화면 50% 수정 | B | 새 표 brand_billings(줄 항목 lines 포함), creator_allocations, 함수 ccos_sync_billing_mark_paid |
 | 4 | 배정 확정·이력, 배정 공지 화면 | B | 새 표 assignment_months, assignment_changes |
 | 5 | 주소리스트 다운로드(서버, 기록 남김) + 발송 기록 | B | 새 표 shipments |
 | 6 | 8단계 제작 일정 + 브랜드 일정 템플릿·변경 승인 + strict 진행 방식 | B | contents.sched 확장, 새 표 schedule_templates, schedule_change_requests |
@@ -80,10 +83,13 @@ YUTA 확인 답변을 반영한 설계안입니다. 반영은 단계마다 YUTA 
 - 크리에이터 정산 화면이 2차 활용비를 100% 본인 몫으로 표시하고 입금 여부를 보지 않음.
 - "인보이스" 버튼은 실제 운영(번호 체계·은행)과 맞지 않음 → 3단계에서 숨김.
 
-## 4. 남은 확인 질문
+## 4. 확인 완료 (12/9)
 
-1. Optima 보수는 누가 지급하나요? (Optima 직접 / KOGS 경유) 청구서는 어디로 보내나요?
-2. Optima 12월 40만엔의 인원별 내역(미디어팀 2명 각 10만엔 + momo·merumi 각 10만엔인지). Slack 기록상 RURU 20만엔(税込)·merumi 5만엔·momo 5만엔으로 안내돼 있어 크리에이터 지급액과 지원액이 다름 → 둘 다 기록할까요?
-3. romand 정예부대 12월은 몇 명·몇 건 기준인가요? (배정 11건)
-4. KOGS 수수료의 인원별 항목(イ・サンス, イ・スンファン)은 cc-os에 "KOGS 파견 인원"으로 따로 관리할까요, 청구 줄 항목으로만 둘까요?
-5. 입금 CSV는 GMO·SBJ 각각 어떤 주기로 주실 예정인가요? (예: 매주 / 정산 전)
+- Optima: 팀크리투스에 23yearsold와 함께 청구. 12월 청구 40만엔(ah!channel 20만엔, MERUMI·MOMO 각 10만엔 → CC 지급 각 5만엔).
+- romand 정예부대: 소속 CC 전원 11명.
+- KOGS 인원별 수수료: "파견 인원"으로 관리.
+- 은행 CSV: 매월 급여일 3일 전쯤 전달.
+
+## 5. 이월 처리 메모
+
+- 이월분은 원래 계약월로 기록합니다(콘텐츠의 귀속 월 = 11월, 업로드 예정일만 12월). 별도 칸 없이 기존 `contents.year_month`로 표현되며, 제작 일정 화면에서 "이월" 표시는 6단계에서 추가합니다.

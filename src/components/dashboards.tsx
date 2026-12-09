@@ -1,6 +1,6 @@
 "use client";
 import { useState, useEffect, useCallback, Fragment } from "react";
-import type { Brand, BrandProduct, Creator, Content, ContentSched, Deal, DealType, Contract, Assignment, BestWork } from "@/lib/types";
+import type { Brand, BrandType, BrandWorkflow, BrandProduct, Creator, Content, ContentSched, Deal, DealType, Contract, Assignment, BestWork } from "@/lib/types";
 import { Avatar } from "./Avatar";
 import { Modal, Field, inp } from "./Modal";
 import { ContentArchive } from "./ContentArchive";
@@ -539,6 +539,14 @@ function BrandBadge({ b, size = 26 }: { b: Brand; size?: number }) {
 }
 
 /* ── 브랜드 관리 ───── */
+const BRAND_TYPE_LABEL: Record<BrandType, string> = { paid: "유상", kogs: "KOGS", spot: "단건" };
+const BRAND_TYPE_COLOR: Record<BrandType, string> = { paid: "var(--accent-ink)", kogs: "#8a5cf6", spot: "#d97706" };
+function BrandTypeTag({ b }: { b: Brand }) {
+  const ty = b.brandType ?? "paid";
+  return <span style={{ fontSize: 10.5, fontWeight: 700, padding: "1px 6px", borderRadius: 6, border: `1px solid ${BRAND_TYPE_COLOR[ty]}`, color: BRAND_TYPE_COLOR[ty], marginLeft: 6 }}>
+    {T(BRAND_TYPE_LABEL[ty])}{b.workflow === "strict" ? ` · ${T("정예부대")}` : ""}</span>;
+}
+
 function BrandAdmin({ d, month }: { d: Bundle; month: string }) {
   const [, setTick] = useState(0);
   const [edit, setEdit] = useState<Brand | null | undefined>(undefined);
@@ -593,9 +601,9 @@ function BrandAdmin({ d, month }: { d: Bundle; month: string }) {
           <tr key={b.id} style={sel.has(b.id) ? { background: "var(--accent-weak)" } : undefined}>
             <td><input type="checkbox" checked={sel.has(b.id)} onChange={() => toggle(b.id)} aria-label={`${b.name} ${T("선택")}`} /></td>
             <td className="num" style={{ color: "var(--faint)", fontWeight: 600 }}>{b.code ?? "—"}</td>
-            <td><span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}><BrandBadge b={b} /><b>{b.name}</b></span></td>
+            <td><span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}><BrandBadge b={b} /><b>{b.name}</b><BrandTypeTag b={b} /></span>{b.billingParty && <div style={{ fontSize: 11, color: "var(--faint)", marginTop: 2 }}>{T("청구처")}: {b.billingParty}</div>}</td>
             <td className="num">{mQuota != null ? `${mQuota}${T("건")}` : "—"}{mc && <span style={{ color: "var(--accent-ink)", fontSize: 10, marginLeft: 4 }}>●</span>}</td>
-            <td className="num">{mAmount != null ? yen(mAmount) : "—"}</td>
+            <td className="num">{b.brandType === "kogs" ? <span style={{ color: "var(--faint)" }}>{T("KOGS 무상")}</span> : mAmount != null ? yen(mAmount) : "—"}</td>
             <td className="num" style={{ color: "var(--muted)" }}>{period(b)}</td>
             <td style={{ color: "var(--muted)" }}>{b.domainAllowlist?.length ? b.domainAllowlist.join(", ") : "—"}</td>
             <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
@@ -708,29 +716,36 @@ function BrandInvoiceModal({ brand, d, initialMonth, onClose }: { brand: Brand; 
 
 function BrandMonthlyModal({ brand, d, onClose, onSaved }: { brand: Brand; d: Bundle; onClose: () => void; onSaved: () => void }) {
   const [, setT2] = useState(0);
+  const [note, setNote] = useState("");
   const cOf = (m: string) => d.contracts.find((c) => c.brandId === brand.name && c.yearMonth === m);
-  async function set(m: string, quota: number, amount: number) {
-    // 메모리 갱신
-    const existing = d.contracts.find((c) => c.brandId === brand.name && c.yearMonth === m);
-    if (quota <= 0 && amount <= 0) { if (existing) d.contracts.splice(d.contracts.indexOf(existing), 1); }
-    else if (existing) { existing.quota = quota; existing.monthlyAmount = amount; }
-    else d.contracts.push({ id: `${brand.name}|${m}`, brandId: brand.name, yearMonth: m, quota, unitPrice: 0, monthlyAmount: amount });
+  // 빈칸 = 브랜드 기본값 사용(월별 기록 삭제), 0 = 그 달 없음(0건으로 저장)
+  const num = (v: string): number | null => v.trim() === "" ? null : Math.max(0, +v || 0);
+  async function set(m: string, quota: number | null, amount: number | null) {
+    const existing = cOf(m);
+    const same = existing ? existing.quota === (quota ?? 0) && (existing.monthlyAmount ?? 0) === (amount ?? 0) : quota == null && amount == null;
+    if (same) return;
+    if (!note.trim()) { alert(T("변경 사유를 먼저 입력해주세요")); setT2((t) => t + 1); return; }
+    if (quota == null && amount == null) { if (existing) d.contracts.splice(d.contracts.indexOf(existing), 1); }
+    else if (existing) { existing.quota = quota ?? 0; existing.monthlyAmount = amount ?? 0; existing.note = note; }
+    else d.contracts.push({ id: `${brand.name}|${m}`, brandId: brand.name, yearMonth: m, quota: quota ?? 0, unitPrice: 0, monthlyAmount: amount ?? 0, note });
     setT2((t) => t + 1); onSaved();
-    setBrandMonthly(brand.name, m, quota, amount, d.brands).catch((e) => console.warn(e.message));
+    setBrandMonthly(brand.name, m, quota, amount, d.brands, note.trim()).catch((e) => alert(T("저장 실패: ") + (e as Error).message));
   }
   return (
-    <Modal title={`${brand.name} · ${T("월별 계약 수량")}`} onClose={onClose} width={480}
+    <Modal title={`${brand.name} · ${T("월별 계약 수량")}`} onClose={onClose} width={560}
       footer={<button className="btn acc" onClick={onClose}>{T("완료")}</button>}>
-      <div style={{ fontSize: 12, color: "var(--faint)", marginBottom: 10 }}>{T("월마다 계약 수량·금액이 다르면 여기서 지정하세요. 비워두면 브랜드 기본값이 적용됩니다.")}</div>
-      <div className="tablewrap"><table><thead><tr><th>{T("월")}</th><th>{T("수량")}</th><th>{T("월 계약금액 (¥)")}</th></tr></thead><tbody>
+      <div style={{ fontSize: 12, color: "var(--faint)", marginBottom: 10 }}>{T("월마다 계약 수량·금액이 다르면 여기서 지정하세요. 빈칸은 브랜드 기본값, 0은 그 달 없음(예: 일시 중단)입니다.")}</div>
+      <Field label={T("변경 사유 (필수 · 이력에 남음)")}><input style={inp} value={note} placeholder={T("예: 12/7 브랜드 요청으로 20→10건")} onChange={(e) => setNote(e.target.value)} /></Field>
+      <div className="tablewrap"><table><thead><tr><th>{T("월")}</th><th>{T("수량")}</th><th>{T("월 계약금액 (¥)")}</th><th>{T("메모")}</th></tr></thead><tbody>
         {ASSIGN_MONTHS.map((m) => {
           const c = cOf(m);
-          return <tr key={m}>
+          return <tr key={m + (c ? `${c.quota}|${c.monthlyAmount}` : "-")}>
             <td className="num">{m.slice(0, 4)}. {+m.slice(5)}{T("월")}</td>
-            <td><input className="rate-in" type="number" style={{ width: 70 }} defaultValue={c?.quota ?? ""} placeholder={String(brand.monthlyQuota ?? "")}
-              onBlur={(e) => set(m, +e.target.value || 0, c?.monthlyAmount ?? brand.monthlyAmount ?? 0)} /></td>
-            <td><input className="rate-in" type="number" style={{ width: 120 }} defaultValue={c?.monthlyAmount ?? ""} placeholder={String(brand.monthlyAmount ?? "")}
-              onBlur={(e) => set(m, c?.quota ?? brand.monthlyQuota ?? 0, +e.target.value || 0)} /></td>
+            <td><input className="rate-in" type="number" min={0} style={{ width: 70 }} defaultValue={c?.quota ?? ""} placeholder={String(brand.monthlyQuota ?? "")}
+              onBlur={(e) => { const q = num(e.target.value); set(m, q, q == null && !c ? null : (c?.monthlyAmount ?? (brand.brandType === "kogs" ? 0 : brand.monthlyAmount ?? 0))); }} /></td>
+            <td><input className="rate-in" type="number" min={0} style={{ width: 120 }} defaultValue={c?.monthlyAmount ?? ""} placeholder={String(brand.monthlyAmount ?? "")}
+              onBlur={(e) => { const a = num(e.target.value); set(m, a == null && !c ? null : (c?.quota ?? brand.monthlyQuota ?? 0), a); }} /></td>
+            <td style={{ fontSize: 11.5, color: "var(--muted)", maxWidth: 160 }}>{c?.note ?? ""}</td>
           </tr>;
         })}
       </tbody></table></div>
@@ -768,6 +783,13 @@ function BrandEditModal({ brand, all, onClose, onSaved }: { brand: Brand | null;
         <Field label={T("고유번호 (BR번호)")}><input style={inp} placeholder="BR001" value={f.code ?? ""} onChange={(e) => up("code", e.target.value)} onBlur={(e) => up("code", normalizeCode(e.target.value, "BR"))} /></Field>
         <Field label={T("브랜드명")}><input style={inp} placeholder={T("예: abib")} value={f.name} onChange={(e) => up("name", e.target.value)} /></Field>
         <Field label={T("색상")}><input type="color" style={{ ...inp, width: 56, padding: 4, height: 40 }} value={f.color ?? "#22B24E"} onChange={(e) => up("color", e.target.value)} /></Field>
+      </div>
+      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1.4fr", gap: "0 14px" }}>
+        <Field label={T("유형")}><select style={inp} value={f.brandType ?? "paid"} onChange={(e) => up("brandType", e.target.value as BrandType)}>
+          <option value="paid">{T("유상 (브랜드에 청구)")}</option><option value="kogs">{T("KOGS (무상 제작)")}</option><option value="spot">{T("단건 (이벤트)")}</option></select></Field>
+        <Field label={T("진행 방식")}><select style={inp} value={f.workflow ?? "normal"} onChange={(e) => up("workflow", e.target.value as BrandWorkflow)}>
+          <option value="normal">{T("일반")}</option><option value="strict">{T("정예부대 (전원·단계 필수)")}</option></select></Field>
+        <Field label={T("실제 청구처 (브랜드와 다를 때)")}><input style={inp} placeholder={T("예: 팀크리투스")} value={f.billingParty ?? ""} onChange={(e) => up("billingParty", e.target.value)} /></Field>
       </div>
       <Field label={T("브랜드 로고 (아이콘)")}>
         <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
@@ -2278,11 +2300,13 @@ export function computeRisks(d: Bundle): RiskItem[] {
   for (const b of d.brands) { if (b.contractEnd && b.contractEnd <= todayMonth) risks.push({ level: "warning", t: `${b.name} — ${T("브랜드 계약 종료월")} (${b.contractEnd})`, s: T("연장 여부 확인이 필요합니다.") }); }
   // 4) 이번 달 브랜드 배정 미달
   for (const b of d.brands) {
-    if (b.monthlyQuota == null) continue;
+    // 월별 계약(contracts)이 있으면 그 값을, 없으면 계약기간 내 브랜드 기본값을 기준으로 봄
+    const mc = d.contracts.find((c) => c.brandId === b.name && c.yearMonth === todayMonth);
     const inPeriod = (!b.contractStart || b.contractStart <= todayMonth) && (!b.contractEnd || b.contractEnd >= todayMonth);
-    if (!inPeriod) continue;
+    const target = mc ? mc.quota : (inPeriod ? b.monthlyQuota : null);
+    if (target == null || target <= 0) continue;
     const assigned = d.assignments.filter((a) => a.brandId === b.name && a.yearMonth === todayMonth).reduce((s, a) => s + a.quota, 0);
-    if (assigned < b.monthlyQuota) risks.push({ level: "warning", t: `${b.name} — ${+todayMonth.slice(5)}${T("월 배정 미달")} (${assigned}/${b.monthlyQuota})`, s: `${b.monthlyQuota - assigned}${T("건 미배정. 배정 관리에서 채워주세요.")}` });
+    if (assigned < target) risks.push({ level: "warning", t: `${b.name} — ${+todayMonth.slice(5)}${T("월 배정 미달")} (${assigned}/${target})`, s: `${target - assigned}${T("건 미배정. 배정 관리에서 채워주세요.")}` });
   }
   // 5) 납기 임박·경과 PR 안건
   for (const dl of d.deals) { if (dl.step >= 5 || dl.droppedAt) continue; const du = daysUntil(dl.dueDate); if (du != null && du <= 3) risks.push({ level: du < 0 ? "critical" : "warning", t: `${dl.title} · ${withCode(dl.creatorName)} — ${T("납기")} ${du < 0 ? T("경과") : `D-${du}`}`, s: `${dl.client} · ${T("현재 단계:")} ${DEAL_STEPS[dl.step]}` }); }

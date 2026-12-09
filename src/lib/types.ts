@@ -37,7 +37,13 @@ export interface Brand {
   billTel?: string | null;         // 전화
   billRep?: string | null;         // 대표자/담당자
   billRegNo?: string | null;       // 사업자 등록번호
+  // 유형·진행 방식 (2단계)
+  brandType?: BrandType;           // paid 유상 / kogs KOGS 무상 / spot 이벤트 단건
+  workflow?: BrandWorkflow;        // normal / strict(정예부대: 전원·단계 필수)
+  billingParty?: string | null;    // 실제 청구처 (브랜드와 다를 때, 예: 팀크리투스)
 }
+export type BrandType = "paid" | "kogs" | "spot";
+export type BrandWorkflow = "normal" | "strict";
 
 // 월별 브랜드 PR 상품
 export interface BrandProduct {
@@ -96,7 +102,7 @@ export interface Creator {
   ig?: { status: IgStatus; linkedAt?: string | null; expiresAt?: string | null; lastSyncedAt?: string | null };
 }
 
-export interface Contract { id: string; brandId: string; yearMonth: string; quota: number; unitPrice: number; monthlyAmount?: number | null }
+export interface Contract { id: string; brandId: string; yearMonth: string; quota: number; unitPrice: number; monthlyAmount?: number | null; note?: string | null }
 export interface Assignment { id: string; brandId: string; creatorId: string; yearMonth: string; quota: number }
 
 export interface ContentSched { plan?: string; shoot?: string; edit?: string; upload?: string }
