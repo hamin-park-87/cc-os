@@ -54,6 +54,10 @@ function brandRow(b: Brand) {
     monthly_quota: b.monthlyQuota ?? null, monthly_amount: b.monthlyAmount ?? null,
     bill_company: b.billCompany ?? null, bill_address: b.billAddress ?? null, bill_tel: b.billTel ?? null,
     bill_rep: b.billRep ?? null, bill_reg_no: b.billRegNo ?? null,
+    // 2단계 칸: 값이 있을 때만 저장 (DB 작업 전에도 저장이 깨지지 않게)
+    ...(b.brandType ? { brand_type: b.brandType } : {}),
+    ...(b.workflow ? { workflow: b.workflow } : {}),
+    ...(b.billingParty !== undefined ? { billing_party: b.billingParty || null } : {}),
   };
 }
 export async function saveBrand(b: Brand, isNew: boolean): Promise<Brand> {
@@ -72,18 +76,21 @@ export async function deleteBrand(id: string) {
   if (!isDb()) return; const { error } = await getSupabase().from("brands").delete().eq("id", id); if (error) throw error;
 }
 
-// 브랜드 월별 계약 수량·금액 (contracts upsert). quota/amount 0이면 삭제.
-export async function setBrandMonthly(brandName: string, month: string, quota: number, amount: number, brands: { id: string; name: string }[]): Promise<void> {
+// 브랜드 월별 계약 수량·금액 (contracts upsert).
+// quota·amount가 둘 다 null(빈칸)이면 월별 기록을 지워 브랜드 기본값으로 돌아감. 0은 "그 달 없음"으로 그대로 저장.
+// note(변경 사유)는 DB 트리거가 contract_changes 이력에 함께 남김.
+export async function setBrandMonthly(brandName: string, month: string, quota: number | null, amount: number | null, brands: { id: string; name: string }[], note?: string): Promise<void> {
   if (!isDb()) return;
   const sb = getSupabase();
   const brand_id = brands.find((b) => b.name === brandName)?.id;
   if (!brand_id) throw new Error("브랜드를 찾을 수 없습니다");
-  if (quota <= 0 && amount <= 0) {
+  if (quota == null && amount == null) {
     const { error } = await sb.from("contracts").delete().match({ brand_id, year_month: month });
     if (error) throw error; return;
   }
-  const { error } = await sb.from("contracts").upsert(
-    { brand_id, year_month: month, quota, monthly_amount: amount || null }, { onConflict: "brand_id,year_month" });
+  const row: Record<string, unknown> = { brand_id, year_month: month, quota: quota ?? 0, monthly_amount: amount ?? 0 };
+  if (note) row.note = note;
+  const { error } = await sb.from("contracts").upsert(row, { onConflict: "brand_id,year_month" });
   if (error) throw error;
 }
 
