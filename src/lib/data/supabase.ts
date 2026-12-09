@@ -80,22 +80,34 @@ function latestByContent(metrics: Row[]): Map<string, Row> {
   return latest;
 }
 
+// 크리에이터 목록: creators 표(관리자=전체, 크리에이터=본인만) + creators_directory(브랜드용 공개 칸만)를 합침.
+// 브랜드 계정은 계좌·주소·전화 같은 개인정보 없이 공개 칸만 받음. (directory가 아직 없으면 빈 목록으로 넘어감)
+async function qCreators(): Promise<Row[]> {
+  const [full, dir] = await Promise.all([q("creators"), q("creators_directory")]);
+  const byId = new Map<string, Row>();
+  for (const r of dir) byId.set(r.id, r);
+  for (const r of full) byId.set(r.id, r); // 전체 칸이 있는 행이 우선
+  return [...byId.values()];
+}
+// IG 연동 상태: 접속 토큰(token)은 화면에 필요 없으므로 가져오지 않음
+const IG_COLS = "creator_id,status,linked_at,expires_at,last_synced_at";
+
 export const supabaseProvider: DataProvider = {
   async brands() { return (await q("brands")).map(mapBrand); },
   async creators() {
-    const [rows, igs] = await Promise.all([q("creators"), q("ig_accounts")]);
+    const [rows, igs] = await Promise.all([qCreators(), q("ig_accounts", IG_COLS)]);
     const igByCreator = new Map(igs.map((i) => [i.creator_id, i]));
     return rows.map((r) => mapCreator(r, igByCreator.get(r.id)));
   },
   async contents() {
-    const [rows, brands, creators, metrics] = await Promise.all([q("contents", CONTENT_COLS), q("brands"), q("creators"), q("content_metric_snapshots", SNAP_COLS)]);
+    const [rows, brands, creators, metrics] = await Promise.all([q("contents", CONTENT_COLS), q("brands"), qCreators(), q("content_metric_snapshots", SNAP_COLS)]);
     const bName = new Map(brands.map((b) => [b.id, b.name]));
     const cName = new Map(creators.map((c) => [c.id, c.name]));
     const latest = latestByContent(metrics);
     return rows.map((r) => mapContent(r, bName, cName, latest.get(r.id) ?? {}));
   },
   async deals() {
-    const [rows, creators] = await Promise.all([q("deals"), q("creators")]);
+    const [rows, creators] = await Promise.all([q("deals"), qCreators()]);
     const cName = new Map(creators.map((c) => [c.id, c.name]));
     return rows.map((r) => mapDeal(r, cName));
   },
@@ -105,7 +117,7 @@ export const supabaseProvider: DataProvider = {
     return rows.map((r) => mapContract(r, bName));
   },
   async assignments() {
-    const [rows, creators, brands] = await Promise.all([q("assignments"), q("creators"), q("brands")]);
+    const [rows, creators, brands] = await Promise.all([q("assignments"), qCreators(), q("brands")]);
     const cName = new Map(creators.map((c) => [c.id, c.name]));
     const bName = new Map(brands.map((b) => [b.id, b.name]));
     return rows.map((r) => mapAssignment(r, cName, bName));
@@ -118,7 +130,7 @@ export const supabaseProvider: DataProvider = {
   // 초기 로딩용 통합 페치 — 각 테이블 1회만 조회(중복 제거) + 단일 배리어로 최대 병렬화.
   async bundle() {
     const [brandRows, creatorRows, igs, contentRows, metrics, dealRows, contractRows, assignRows] = await Promise.all([
-      q("brands"), q("creators"), q("ig_accounts"),
+      q("brands"), qCreators(), q("ig_accounts", IG_COLS),
       q("contents", CONTENT_COLS), q("content_metric_snapshots", SNAP_COLS),
       q("deals"), q("contracts"), q("assignments"),
     ]);
