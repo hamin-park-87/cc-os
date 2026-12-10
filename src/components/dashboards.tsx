@@ -2405,11 +2405,11 @@ function ThreadLinks({ dl }: { dl: Deal }) {
   </span>;
 }
 // 휴대폰 카드 1장 = 안건 1건. 누르면 상세(편집 창).
-function MobileDealCard({ dl, step, onOpen }: { dl: Deal; step: string; onOpen: () => void }) {
+function MobileDealCard({ dl, step, onOpen, showStale = true }: { dl: Deal; step: string; onOpen: () => void; showStale?: boolean }) {
   return (
     <div className="dl-card" role="button" tabIndex={0} onClick={onOpen} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onOpen(); } }}
       style={dl.droppedAt ? { opacity: 0.55 } : undefined}>
-      <div className="dl-card-l1"><StaleDot dl={dl} /><span className="dl-no">{dl.prSeq ? "PR-" + String(dl.prSeq).padStart(3, "0") : "—"}</span><b className="clamp1">{dl.title}</b></div>
+      <div className="dl-card-l1">{showStale && <StaleDot dl={dl} />}<span className="dl-no">{dl.prSeq ? "PR-" + String(dl.prSeq).padStart(3, "0") : "—"}</span><b className="clamp1">{dl.title}</b></div>
       <div className="dl-card-l2 clamp1">{withCode(dl.creatorName)} · {dl.client}</div>
       <div className="dl-card-l3">
         {dl.droppedAt && <span className="chip" style={{ color: "var(--critical)", fontWeight: 700 }}>{T("드랍")}</span>}
@@ -2433,6 +2433,9 @@ export function DealList({ deals, contents, readonly, creators, channel = "cc" }
   const [fStep, setFStep] = useState(""); const [fManager, setFManager] = useState(""); const [fCreator, setFCreator] = useState(""); const [q, setQ] = useState("");
   const [fMonth, setFMonth] = useState(""); const [sortBy, setSortBy] = useState<"recv_asc" | "recv_desc" | "due_desc" | "due_asc" | "step" | "next_due">("recv_desc");
   const [fFollow, setFFollow] = useState<FollowFilter>(""); // 진행 관리 필터(관리자 전용)
+  // ah!channel 안건은 정기체크가 관리하지 않아 마지막 활동이 갱신되지 않음 → 멈춤 점·「멈춘 안건」 필터를 숨김
+  const showStale = !readonly && channel !== "ahchannel";
+  const effFollow: FollowFilter = !showStale && fFollow === "stale" ? "" : fFollow; // 화면을 옮겨도 숨긴 필터가 남지 않게
   const [view, setView] = useState<"list" | "card">("list");
   const mobile = useIsMobile();
   const effView = mobile ? "card" : view; // 모바일에서는 카드뷰 강제(표 가로 잘림 방지)
@@ -2482,7 +2485,7 @@ export function DealList({ deals, contents, readonly, creators, channel = "cc" }
   const months = [...new Set(base.map(dealMonth).filter(Boolean))].sort().reverse();
   let list = base.filter((d) =>
     (fStep === "" || d.step === +fStep) && (!fManager || d.manager === fManager) && (!fCreator || d.creatorName === fCreator) &&
-    (!fMonth || dealMonth(d) === fMonth) && (readonly || followMatch(d, fFollow)) &&
+    (!fMonth || dealMonth(d) === fMonth) && (readonly || followMatch(d, effFollow)) &&
     (!q || d.title.toLowerCase().includes(q.toLowerCase()) || d.client.toLowerCase().includes(q.toLowerCase())));
   list = [...list].sort((a, b) => {
     if (sortBy === "step") return b.step - a.step;
@@ -2542,8 +2545,8 @@ export function DealList({ deals, contents, readonly, creators, channel = "cc" }
         <div className="dl-chips" role="group" aria-label={T("진행 관리 필터")} style={{ marginBottom: 8 }}>
           {([["", T("전체"), base.length], ["us", T("우리 차례"), base.filter((d) => followMatch(d, "us")).length],
             ["stale", T("멈춘 안건"), base.filter((d) => followMatch(d, "stale")).length], ["due", T("기한 임박"), base.filter((d) => followMatch(d, "due")).length],
-            ["check", T("확인 필요"), base.filter((d) => followMatch(d, "check")).length]] as [FollowFilter, string, number][]).map(([k, label, n]) => (
-            <button key={k || "all"} type="button" aria-pressed={fFollow === k} className={`chip dl-fchip ${fFollow === k ? "p-acc" : ""}`} onClick={() => setFFollow(k)}>{label} {n}</button>
+            ["check", T("확인 필요"), base.filter((d) => followMatch(d, "check")).length]] as [FollowFilter, string, number][]).filter(([k]) => showStale || k !== "stale").map(([k, label, n]) => (
+            <button key={k || "all"} type="button" aria-pressed={effFollow === k} className={`chip dl-fchip ${effFollow === k ? "p-acc" : ""}`} onClick={() => setFFollow(k)}>{label} {n}</button>
           ))}
         </div>
       )}
@@ -2578,7 +2581,7 @@ export function DealList({ deals, contents, readonly, creators, channel = "cc" }
       {!list.length ? <div className="placeholder">{T("조건에 맞는 PR 안건이 없어요.")}</div> :
        mobile && !readonly ? (
         // 휴대폰(관리자): 안건 1건 = 카드 1장. 「다음 →」·「⋯」는 카드를 눌러 연 상세 화면 안에서.
-        <div className="dl-cards">{list.map((dl) => <MobileDealCard key={dl.id} dl={dl} step={STEPS[dl.step]} onOpen={() => setEdit(dl)} />)}</div>
+        <div className="dl-cards">{list.map((dl) => <MobileDealCard key={dl.id} dl={dl} step={STEPS[dl.step]} showStale={showStale} onOpen={() => setEdit(dl)} />)}</div>
        ) :
        effView === "list" ? (
         <div className="tablewrap"><table className={readonly ? undefined : `dl-table ${getLang()}`}><thead><tr>
@@ -2588,7 +2591,7 @@ export function DealList({ deals, contents, readonly, creators, channel = "cc" }
           {list.map((dl) => (
             <tr key={dl.id} style={{ ...(!readonly && sel.has(dl.id) ? { background: "var(--accent-weak)" } : {}), ...(dl.droppedAt ? { opacity: 0.5 } : {}) }}>
               {!readonly && <td><input type="checkbox" checked={sel.has(dl.id)} onChange={() => toggle(dl.id)} aria-label={`${dl.title} ${T("선택")}`} /></td>}
-              <td className="num" style={{ color: "var(--faint)", whiteSpace: "nowrap", fontWeight: 600 }}>{!readonly && <StaleDot dl={dl} />}{prNo(dl)}</td>
+              <td className="num" style={{ color: "var(--faint)", whiteSpace: "nowrap", fontWeight: 600 }}>{showStale && <StaleDot dl={dl} />}{prNo(dl)}</td>
               <td className="num" style={{ color: "var(--muted)", whiteSpace: "nowrap" }} title={dl.receivedDate ? ymd(dl.receivedDate) : undefined}>{md2(dl.receivedDate)}</td>
               <td className="num" style={{ color: "var(--muted)", whiteSpace: "nowrap" }} title={dl.dueDate ? ymd(dl.dueDate) : undefined}>{md2(dl.dueDate)}</td>
               {/* 안건 칸: 최대 폭 + 2줄까지 (넘치면 …), 배지는 제목 위 한 줄 */}
@@ -2673,7 +2676,7 @@ export function DealList({ deals, contents, readonly, creators, channel = "cc" }
         );
       })}
     </div>}
-    {edit !== undefined && <DealEditModal deal={edit} deals={deals} contents={contents} creators={creators ?? []} defaultType={channel === "ahchannel" ? "ahchannel" : "creator"} onClose={() => setEdit(undefined)} onSaved={() => setTick((t) => t + 1)}
+    {edit !== undefined && <DealEditModal deal={edit} deals={deals} contents={contents} creators={creators ?? []} defaultType={channel === "ahchannel" ? "ahchannel" : "creator"} onClose={() => setEdit(undefined)} onSaved={() => setTick((t) => t + 1)} showStale={showStale}
       // 휴대폰에서는 줄 버튼(「다음 →」·「⋯」)을 상세 화면 안에서 보여줌
       mobileActions={mobile && edit ? {
         onNext: edit.step < 8 && !edit.droppedAt ? () => { const dl = edit; dl.step++; setTick((t) => t + 1); setDealStep(dl.id, dl.step, dl.step - 1).catch(() => { }); } : undefined,
@@ -2736,7 +2739,7 @@ function InvoiceModal({ deal, onClose }: { deal: Deal; onClose: () => void }) {
   );
 }
 
-function DealEditModal({ deal, deals, contents, creators, onClose, onSaved, defaultType = "ahchannel", mobileActions }: { deal: Deal | null; deals: Deal[]; contents: Content[]; creators: Creator[]; onClose: () => void; onSaved: () => void; defaultType?: DealType; mobileActions?: { onNext?: () => void; menu: (RowMenuItem | false | null | undefined)[] } }) {
+function DealEditModal({ deal, deals, contents, creators, onClose, onSaved, defaultType = "ahchannel", mobileActions, showStale = true }: { showStale?: boolean; deal: Deal | null; deals: Deal[]; contents: Content[]; creators: Creator[]; onClose: () => void; onSaved: () => void; defaultType?: DealType; mobileActions?: { onNext?: () => void; menu: (RowMenuItem | false | null | undefined)[] } }) {
   const isNew = !deal;
   const DRAFT_KEY = "cc-os.draft.deal.new"; // REQ-019: 입력 자동저장(신규 안건)
   const defaults: Deal = {
@@ -2828,7 +2831,7 @@ function DealEditModal({ deal, deals, contents, creators, onClose, onSaved, defa
           </select></Field>
         </div>
         {!isNew && <div className="dl-follow-info">
-          <span>{T("마지막 활동")}: {deal?.lastActivityAt ? <>{localDT(deal.lastActivityAt)} <StaleDot dl={deal} /></> : "—"}</span>
+          <span>{T("마지막 활동")}: {deal?.lastActivityAt ? <>{localDT(deal.lastActivityAt)} {showStale && <StaleDot dl={deal} />}</> : "—"}</span>
           {deal?.gmailThreadUrl && <a href={deal.gmailThreadUrl} target="_blank" rel="noreferrer"><MailIcon /> {T("메일 스레드")}</a>}
           {deal?.slackThreadUrl && <a href={deal.slackThreadUrl} target="_blank" rel="noreferrer"><ChatIcon /> {T("슬랙 스레드")}</a>}
         </div>}
