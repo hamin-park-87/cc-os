@@ -191,7 +191,20 @@ async function nextPrSeq(sb: any): Promise<number> {
 }
 // keepStep=true: 기존 안건 저장 시 단계(step)는 건드리지 않음 — 편집 창이 열린 사이 자동으로 앞당겨진 단계를
 // 예전 값으로 덮어써 뒤로 돌아가는 것을 막기 위함(관리자가 단계를 직접 바꾼 경우에만 false).
-export async function saveDeal(d: Deal, isNew: boolean, creators: Creator[], keepStep = false): Promise<Deal> {
+// 진행 관리 칸(다음 할 일·기한·차례): 정기체크가 수시로 고치는 칸이라, 화면에서 실제로 바꾼 칸만 저장한다.
+// (편집 창을 연 뒤 정기체크가 바꾼 값을, 손대지 않은 칸이 옛 값으로 덮어쓰지 않도록)
+function dealFollowPatch(d: Deal, orig?: Deal | null): Record<string, unknown> {
+  const pairs: [keyof Deal, string][] = [["nextAction", "next_action"], ["nextActionDue", "next_action_due"], ["ballHolder", "ball_holder"]];
+  const out: Record<string, unknown> = {};
+  for (const [k, col] of pairs) {
+    const raw = d[k] as string | null | undefined;
+    const v = typeof raw === "string" ? raw.trim() || null : raw ?? null;
+    const before = orig ? ((orig[k] as string | null | undefined) || null) : null;
+    if (v !== before) out[col] = v;
+  }
+  return out;
+}
+export async function saveDeal(d: Deal, isNew: boolean, creators: Creator[], keepStep = false, orig?: Deal | null): Promise<Deal> {
   if (!isDb()) return d;
   const sb = getSupabase();
   const creatorId = creators.find((c) => c.name === d.creatorName)?.id ?? null;
@@ -199,11 +212,11 @@ export async function saveDeal(d: Deal, isNew: boolean, creators: Creator[], kee
     const { data: u } = await sb.auth.getUser();
     const registeredBy = d.registeredBy || u?.user?.email || "직접 등록";
     const prSeq = await nextPrSeq(sb); // REQ-022: 영구 번호(결번 유지·재사용 없음)
-    const { data, error } = await sb.from("deals").insert({ ...dealRow(d, creatorId), registered_by: registeredBy, pr_seq: prSeq }).select("id").single();
+    const { data, error } = await sb.from("deals").insert({ ...dealRow(d, creatorId), ...dealFollowPatch(d), registered_by: registeredBy, pr_seq: prSeq }).select("id").single();
     if (error) throw error;
     return { ...d, id: data.id, registeredBy, prSeq };
   }
-  const row: Record<string, unknown> = dealRow(d, creatorId);
+  const row: Record<string, unknown> = { ...dealRow(d, creatorId), ...dealFollowPatch(d, orig) };
   if (keepStep) delete row.step;
   const { error } = await sb.from("deals").update(row).eq("id", d.id);
   if (error) throw error;

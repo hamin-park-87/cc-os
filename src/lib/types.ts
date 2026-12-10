@@ -173,7 +173,17 @@ export interface Deal {
   sched?: ContentSched;         // 제작 일정 (기획/촬영/편집/업로드)
   droppedAt?: string | null;    // 見送り/드랍 시각 (비어 있으면 진행 중)
   droppedReason?: string | null; // 드랍 이유
+  // 진행 관리 (외부PR 정기체크가 채움 · 관리자 화면 전용 — 크리에이터·브랜드 화면에는 표시하지 않음)
+  nextAction?: string | null;       // 다음 할 일
+  nextActionDue?: string | null;    // 다음 할 일 기한 (YYYY-MM-DD)
+  ballHolder?: BallHolder | null;   // 누구 차례
+  lastActivityAt?: string | null;   // 마지막 활동 시각 (안건이 바뀌면 DB가 자동 기록)
+  gmailThreadUrl?: string | null;
+  slackThreadUrl?: string | null;
+  needsCheck?: boolean;             // 확인 필요
+  needsCheckReason?: string | null;
 }
+export type BallHolder = "us" | "creator" | "client" | "accounting";
 
 // 의뢰사(클라이언트) 마스터 — clients 테이블
 export interface Client {

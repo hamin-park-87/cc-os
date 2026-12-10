@@ -81,14 +81,24 @@ export const assignments: Assignment[] = [
   asg("whipped", "rui", 1),
 ];
 
-export const deals: Deal[] = [
+// 예시 데이터용 진행 관리 값 — 오늘 기준 상대 날짜(멈춤 점·기한 색이 보이도록)
+const dAgo = (n: number) => new Date(Date.now() - n * 86400000).toISOString();
+const dIn = (n: number) => new Date(Date.now() + n * 86400000).toLocaleDateString("sv-SE");
+const FOLLOW: Record<string, Partial<Deal>> = {
+  "D-102": { nextAction: "의뢰사에 2차 활용 범위 최종 확인 메일 회신 대기", nextActionDue: dIn(-2), ballHolder: "client", lastActivityAt: dAgo(9), gmailThreadUrl: "https://mail.google.com/", slackThreadUrl: "https://slack.com/" },
+  "D-106": { nextAction: "업로드 후 인사이트 캡처 공유", nextActionDue: dIn(0), ballHolder: "us", lastActivityAt: dAgo(4), slackThreadUrl: "https://slack.com/" },
+  "D-101": { nextAction: "계약서 날인본 수령 확인 후 크리에이터에게 촬영 일정 안내", nextActionDue: dIn(1), ballHolder: "us", lastActivityAt: dAgo(1), gmailThreadUrl: "https://mail.google.com/", needsCheck: true, needsCheckReason: "메일의 금액(120만)과 등록 금액이 다를 수 있음" },
+  "D-105": { nextAction: "크리에이터 기획안 제출 대기", nextActionDue: dIn(5), ballHolder: "creator", lastActivityAt: dAgo(0.2) },
+  "D-103": { nextAction: "의뢰사 브리프 수정본 대기", ballHolder: "client", lastActivityAt: dAgo(12) },
+};
+export const deals: Deal[] = ([
   { id: "D-102", code: "D-102", title: "ロート製薬 스킨케어 PR", client: "ロート製薬", creatorName: "hina", manager: "yuta", source: "company_email", type: "ahchannel", fee: 2500000, shareCompany: 50, shareCreator: 50, dueDate: "2026-08-18", uploadDate: "2026-08-20", step: 5, contentId: "deal-102", brief: "신제품 세럼 사용 전/후 3주 루틴. 텍스처 클로즈업 필수, 15~30초 릴스." },
   { id: "D-106", code: "D-106", title: "다이소 뷰티 하울", client: "DAISO", creatorName: "hina", manager: "yuta", source: "creator_dm", type: "ahchannel", fee: 700000, shareCompany: 50, shareCreator: 50, dueDate: "2026-08-12", uploadDate: "2026-08-14", step: 5, contentId: "deal-106", brief: "1만원 이하 뷰티템 5종 하울. 실사용 데모 + 가성비 코멘트." },
   { id: "D-101", code: "D-101", title: "Ray Beams 가을 코디 릴스", client: "Ray Beams", creatorName: "momo", manager: "mai", source: "company_email", type: "creator", fee: 1200000, shareCompany: 50, shareCreator: 50, dueDate: "2026-08-25", uploadDate: "2026-08-28", step: 4, brief: "가을 신상 3코디 룩북. 착용샷 + 디테일컷." },
   { id: "D-105", code: "D-105", title: "무인양품 데일리 브이로그", client: "MUJI", creatorName: "merumi", manager: "mai", source: "creator_dm", type: "creator", fee: 900000, shareCompany: 50, shareCreator: 50, dueDate: "2026-08-30", step: 3, brief: "무지 수납·문구로 하루 루틴 브이로그. 과한 광고 톤 지양." },
   { id: "D-103", code: "D-103", title: "資生堂 신제품 언박싱", client: "資生堂", creatorName: "chihiro", manager: "mai", source: "company_email", type: "creator", fee: 1800000, shareCompany: 50, shareCreator: 50, dueDate: "2026-09-05", step: 2, brief: "신규 파운데이션 언박싱 + 발색/지속력 테스트." },
   { id: "D-104", code: "D-104", title: "コーセー 메이크업 튜토리얼", client: "コーセー", creatorName: "rui", manager: "yuta", source: "creator_email", type: "creator", fee: 1500000, shareCompany: 60, shareCreator: 40, dueDate: "2026-09-10", step: 1, brief: "가을 톤 데일리 메이크업 튜토리얼. 단계별 자막." },
-];
+] as Deal[]).map((d) => ({ ...d, prSeq: +d.id.slice(2), ...FOLLOW[d.id] }));
 
 export const accounts: Account[] = [
   { email: "hmpark@81degree.com", role: "admin", scope: "81degree", status: "active", lastLogin: "2026-08-23" },

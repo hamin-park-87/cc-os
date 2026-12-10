@@ -66,6 +66,9 @@ const mapDeal = (r: Row, cName: Map<string, string>): Deal => ({
   receivedDate: r.received_date, paymentDue: r.payment_due, paidDate: r.paid_date, invoiceFile: r.invoice_file,
   registeredBy: r.registered_by, createdAt: r.created_at, prSeq: r.pr_seq, shareToken: r.share_token,
   droppedAt: r.dropped_at ?? null, droppedReason: r.dropped_reason ?? null,
+  nextAction: r.next_action ?? null, nextActionDue: r.next_action_due ?? null, ballHolder: r.ball_holder ?? null,
+  lastActivityAt: r.last_activity_at ?? null, gmailThreadUrl: r.gmail_thread_url ?? null, slackThreadUrl: r.slack_thread_url ?? null,
+  needsCheck: !!r.needs_check, needsCheckReason: r.needs_check_reason ?? null,
 });
 const mapContract = (r: Row, bName: Map<string, string>): Contract => ({
   id: r.id, brandId: bName.get(r.brand_id) ?? r.brand_id, yearMonth: r.year_month, quota: r.quota,

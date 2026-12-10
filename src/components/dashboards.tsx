@@ -1,6 +1,6 @@
 "use client";
 import { useState, useEffect, useCallback, Fragment } from "react";
-import type { Brand, BrandType, BrandWorkflow, BrandProduct, Creator, Content, ContentSched, Deal, DealType, Contract, Assignment, BestWork } from "@/lib/types";
+import type { Brand, BrandType, BrandWorkflow, BrandProduct, Creator, Content, ContentSched, Deal, DealType, BallHolder, Contract, Assignment, BestWork } from "@/lib/types";
 import { Avatar } from "./Avatar";
 import { Modal, Field, inp } from "./Modal";
 import { ContentArchive } from "./ContentArchive";
@@ -16,7 +16,7 @@ import { SECONDARY_SCOPE_LABEL } from "@/lib/types";
 import { isMaster, displayId } from "@/lib/roles";
 import { T, getLang } from "@/lib/i18n";
 import { BrandBillingView } from "./BrandBilling";
-import { RowMenu } from "./RowMenu";
+import { RowMenu, type RowMenuItem } from "./RowMenu";
 import { loadMyAllocations, ALLOC_LABEL, type Allocation } from "@/lib/billing";
 
 export interface Bundle {
@@ -2352,12 +2352,87 @@ function FoldBox({ style, title, summary, color, children }: { style: React.CSSP
   );
 }
 
+/* ── PR 안건 진행 관리 표시 (외부PR 정기체크가 채우는 칸 · 관리자 화면 전용) ──
+   크리에이터·브랜드 화면(readonly)에는 쓰지 않음 — 내부용 문구라서. */
+const BALL_KO: Record<BallHolder, string> = { us: "우리", creator: "크리에이터", client: "의뢰사", accounting: "경리" };
+type FollowFilter = "" | "us" | "stale" | "due" | "check";
+// 멈춤: 마지막 활동 후 3일↑ 노랑 / 7일↑ 빨강. 단계 6(청구서 발행)·7(입금 확인)은 입금 대기라 14일 / 30일. 단계 8·드랍은 표시 안 함.
+function dealStale(dl: Deal): { level: 0 | 1 | 2; days: number } {
+  if (dl.droppedAt || dl.step >= 8 || !dl.lastActivityAt) return { level: 0, days: 0 };
+  const t = Date.parse(dl.lastActivityAt);
+  if (isNaN(t)) return { level: 0, days: 0 };
+  const days = Math.max(0, Math.floor((Date.now() - t) / 86400000));
+  const [y, r] = dl.step === 6 || dl.step === 7 ? [14, 30] : [3, 7];
+  return { level: days >= r ? 2 : days >= y ? 1 : 0, days };
+}
+// 기한: 지났으면 2(빨강), 오늘·내일이면 1(주황)
+function dealDue(dl: Deal): { level: 0 | 1 | 2; diff: number | null } {
+  if (!dl.nextActionDue) return { level: 0, diff: null };
+  const diff = schedDayDiff(dl.nextActionDue, localToday());
+  return { level: diff < 0 ? 2 : diff <= 1 ? 1 : 0, diff };
+}
+function followMatch(dl: Deal, f: FollowFilter): boolean {
+  if (f === "us") return dl.ballHolder === "us";
+  if (f === "stale") return dealStale(dl).level > 0;
+  if (f === "due") return dealDue(dl).level > 0;
+  if (f === "check") return !!dl.needsCheck;
+  return true;
+}
+function StaleDot({ dl }: { dl: Deal }) {
+  const s = dealStale(dl);
+  if (!s.level) return null;
+  const label = `${s.days}${T("일째 변화 없음")}`;
+  return <span className={`dl-dot ${s.level === 2 ? "r" : "y"}`} title={label} role="img" aria-label={label} />;
+}
+function BallBadge({ b }: { b?: BallHolder | null }) {
+  if (!b) return <span style={{ color: "var(--faint)" }}>—</span>;
+  return <span className={`dl-ball ${b}`}>{T(BALL_KO[b] ?? b)}</span>;
+}
+function DueText({ dl }: { dl: Deal }) {
+  const { level, diff } = dealDue(dl);
+  if (!dl.nextActionDue || diff == null) return null;
+  const tail = diff < 0 ? ` ${T("지남")}` : diff === 0 ? ` ${T("오늘")}` : diff === 1 ? ` ${T("내일")}` : "";
+  return <span className={`dl-due${level === 2 ? " r" : level === 1 ? " o" : ""}`} title={ymd(dl.nextActionDue)}>{T("기한")} {md2(dl.nextActionDue)}{tail}</span>;
+}
+const MailIcon = () => <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden><rect x="3" y="5" width="18" height="14" rx="2" /><path d="m3 7 9 6 9-6" /></svg>;
+const ChatIcon = () => <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12Z" /><path d="M9.5 10h5M9.5 13.5h3" /></svg>;
+function ThreadLinks({ dl }: { dl: Deal }) {
+  if (!dl.gmailThreadUrl && !dl.slackThreadUrl) return null;
+  const stop = (e: React.MouseEvent) => e.stopPropagation();
+  return <span className="dl-links">
+    {dl.gmailThreadUrl && <a className="dl-link" href={dl.gmailThreadUrl} target="_blank" rel="noreferrer" onClick={stop} title={T("메일 스레드 열기")} aria-label={T("메일 스레드 열기")}><MailIcon /></a>}
+    {dl.slackThreadUrl && <a className="dl-link" href={dl.slackThreadUrl} target="_blank" rel="noreferrer" onClick={stop} title={T("슬랙 스레드 열기")} aria-label={T("슬랙 스레드 열기")}><ChatIcon /></a>}
+  </span>;
+}
+// 휴대폰 카드 1장 = 안건 1건. 누르면 상세(편집 창).
+function MobileDealCard({ dl, step, onOpen }: { dl: Deal; step: string; onOpen: () => void }) {
+  return (
+    <div className="dl-card" role="button" tabIndex={0} onClick={onOpen} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onOpen(); } }}
+      style={dl.droppedAt ? { opacity: 0.55 } : undefined}>
+      <div className="dl-card-l1"><StaleDot dl={dl} /><span className="dl-no">{dl.prSeq ? "PR-" + String(dl.prSeq).padStart(3, "0") : "—"}</span><b className="clamp1">{dl.title}</b></div>
+      <div className="dl-card-l2 clamp1">{withCode(dl.creatorName)} · {dl.client}</div>
+      <div className="dl-card-l3">
+        {dl.droppedAt && <span className="chip" style={{ color: "var(--critical)", fontWeight: 700 }}>{T("드랍")}</span>}
+        <span className={`pill ${dl.step >= 4 ? "p-ok" : "p-plan"}`}><span className="d" />{step}</span>
+        {dl.ballHolder && <BallBadge b={dl.ballHolder} />}
+        <DueText dl={dl} />
+      </div>
+      {dl.needsCheck && <div className="dl-card-check">⚠ {T("확인 필요")}</div>}
+      <div className="dl-card-l4">
+        <div className="clamp2" style={{ flex: 1, minWidth: 0, color: dl.nextAction ? "var(--ink)" : "var(--faint)" }}>{dl.nextAction || T("다음 할 일 없음")}</div>
+        <ThreadLinks dl={dl} />
+      </div>
+    </div>
+  );
+}
+
 export function DealList({ deals, contents, readonly, creators, channel = "cc" }: { deals: Deal[]; contents: Content[]; readonly?: boolean; creators?: Creator[]; channel?: "cc" | "ahchannel" }) {
   const [, setTick] = useState(0);
   const [edit, setEdit] = useState<Deal | null | undefined>(undefined);
   const [invoice, setInvoice] = useState<Deal | null>(null);
   const [fStep, setFStep] = useState(""); const [fManager, setFManager] = useState(""); const [fCreator, setFCreator] = useState(""); const [q, setQ] = useState("");
-  const [fMonth, setFMonth] = useState(""); const [sortBy, setSortBy] = useState<"recv_asc" | "recv_desc" | "due_desc" | "due_asc" | "step">("recv_desc");
+  const [fMonth, setFMonth] = useState(""); const [sortBy, setSortBy] = useState<"recv_asc" | "recv_desc" | "due_desc" | "due_asc" | "step" | "next_due">("recv_desc");
+  const [fFollow, setFFollow] = useState<FollowFilter>(""); // 진행 관리 필터(관리자 전용)
   const [view, setView] = useState<"list" | "card">("list");
   const mobile = useIsMobile();
   const effView = mobile ? "card" : view; // 모바일에서는 카드뷰 강제(표 가로 잘림 방지)
@@ -2407,10 +2482,15 @@ export function DealList({ deals, contents, readonly, creators, channel = "cc" }
   const months = [...new Set(base.map(dealMonth).filter(Boolean))].sort().reverse();
   let list = base.filter((d) =>
     (fStep === "" || d.step === +fStep) && (!fManager || d.manager === fManager) && (!fCreator || d.creatorName === fCreator) &&
-    (!fMonth || dealMonth(d) === fMonth) &&
+    (!fMonth || dealMonth(d) === fMonth) && (readonly || followMatch(d, fFollow)) &&
     (!q || d.title.toLowerCase().includes(q.toLowerCase()) || d.client.toLowerCase().includes(q.toLowerCase())));
   list = [...list].sort((a, b) => {
     if (sortBy === "step") return b.step - a.step;
+    if (sortBy === "next_due") { // 다음 할 일 기한 빠른 순 (기한 없으면 뒤로)
+      const na = a.nextActionDue || "", nb = b.nextActionDue || "";
+      if (!na && !nb) return 0; if (!na) return 1; if (!nb) return -1;
+      return na.localeCompare(nb);
+    }
     const useRecv = sortBy.startsWith("recv");
     const da = useRecv ? recvDate(a) : dueDateOf(a), db = useRecv ? recvDate(b) : dueDateOf(b);
     if (!da && !db) return 0; if (!da) return 1; if (!db) return -1; // 날짜 없으면 뒤로
@@ -2459,7 +2539,16 @@ export function DealList({ deals, contents, readonly, creators, channel = "cc" }
           </button>; })}
       </div>}
       {!readonly && (
-        <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 14 }}>
+        <div className="dl-chips" role="group" aria-label={T("진행 관리 필터")} style={{ marginBottom: 8 }}>
+          {([["", T("전체"), base.length], ["us", T("우리 차례"), base.filter((d) => followMatch(d, "us")).length],
+            ["stale", T("멈춘 안건"), base.filter((d) => followMatch(d, "stale")).length], ["due", T("기한 임박"), base.filter((d) => followMatch(d, "due")).length],
+            ["check", T("확인 필요"), base.filter((d) => followMatch(d, "check")).length]] as [FollowFilter, string, number][]).map(([k, label, n]) => (
+            <button key={k || "all"} type="button" aria-pressed={fFollow === k} className={`chip dl-fchip ${fFollow === k ? "p-acc" : ""}`} onClick={() => setFFollow(k)}>{label} {n}</button>
+          ))}
+        </div>
+      )}
+      {!readonly && (
+        <div className="dl-chips" style={{ marginBottom: 14 }}>
           <button className={`chip ${fStep === "" ? "p-acc" : ""}`} style={{ cursor: "pointer", border: 0 }} onClick={() => setFStep("")}>{T("전체")} {base.length}</button>
           {STEPS.map((s, i) => (
             <button key={i} className={`chip ${fStep === String(i) ? "p-acc" : ""}`} style={{ cursor: "pointer", border: 0 }} onClick={() => setFStep(fStep === String(i) ? "" : String(i))}>{s} {counts[i]}</button>
@@ -2477,6 +2566,7 @@ export function DealList({ deals, contents, readonly, creators, channel = "cc" }
             <option value="due_desc">{T("납기 최신순")}</option>
             <option value="due_asc">{T("납기 오래된순")}</option>
             <option value="step">{T("진행 단계순")}</option>
+            <option value="next_due">{T("다음 할 일 기한 빠른순")}</option>
           </select>
           <input placeholder={T("안건·의뢰사 검색")} value={q} onChange={(e) => setQ(e.target.value)} />
           <label style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12.5, color: "var(--muted)", whiteSpace: "nowrap", cursor: "pointer" }}>
@@ -2486,19 +2576,23 @@ export function DealList({ deals, contents, readonly, creators, channel = "cc" }
         </div>
       )}
       {!list.length ? <div className="placeholder">{T("조건에 맞는 PR 안건이 없어요.")}</div> :
+       mobile && !readonly ? (
+        // 휴대폰(관리자): 안건 1건 = 카드 1장. 「다음 →」·「⋯」는 카드를 눌러 연 상세 화면 안에서.
+        <div className="dl-cards">{list.map((dl) => <MobileDealCard key={dl.id} dl={dl} step={STEPS[dl.step]} onOpen={() => setEdit(dl)} />)}</div>
+       ) :
        effView === "list" ? (
-        <div className="tablewrap"><table><thead><tr>
+        <div className="tablewrap"><table className={readonly ? undefined : `dl-table ${getLang()}`}><thead><tr>
           {!readonly && <th style={{ width: 34 }}><input type="checkbox" checked={allChecked} onChange={() => setSel(allChecked ? new Set() : new Set(list.map((dl) => dl.id)))} aria-label={T("전체 선택")} /></th>}
-          <th>{T("번호")}</th><th>{T("인입일")}</th><th>{T("납기")}</th><th>{T("안건")}</th><th>{T("의뢰사")}</th><th>{T("크리에이터")}</th><th>{T("담당")}</th><th>{T("단계")}</th><th>{T("PR 비용")}</th>{readonly ? <th>{T("대시보드")}</th> : <th></th>}
+          <th>{T("번호")}</th><th>{T("인입일")}</th><th>{T("납기")}</th><th>{T("안건")}</th><th>{T("의뢰사")}</th><th>{T("크리에이터")}</th><th>{T("담당")}</th><th>{T("단계")}</th>{!readonly && <><th>{T("다음 할 일")}</th><th>{T("차례")}</th></>}<th>{T("PR 비용")}</th>{readonly ? <th>{T("대시보드")}</th> : <th></th>}
         </tr></thead><tbody>
           {list.map((dl) => (
             <tr key={dl.id} style={{ ...(!readonly && sel.has(dl.id) ? { background: "var(--accent-weak)" } : {}), ...(dl.droppedAt ? { opacity: 0.5 } : {}) }}>
               {!readonly && <td><input type="checkbox" checked={sel.has(dl.id)} onChange={() => toggle(dl.id)} aria-label={`${dl.title} ${T("선택")}`} /></td>}
-              <td className="num" style={{ color: "var(--faint)", whiteSpace: "nowrap", fontWeight: 600 }}>{prNo(dl)}</td>
+              <td className="num" style={{ color: "var(--faint)", whiteSpace: "nowrap", fontWeight: 600 }}>{!readonly && <StaleDot dl={dl} />}{prNo(dl)}</td>
               <td className="num" style={{ color: "var(--muted)", whiteSpace: "nowrap" }} title={dl.receivedDate ? ymd(dl.receivedDate) : undefined}>{md2(dl.receivedDate)}</td>
               <td className="num" style={{ color: "var(--muted)", whiteSpace: "nowrap" }} title={dl.dueDate ? ymd(dl.dueDate) : undefined}>{md2(dl.dueDate)}</td>
               {/* 안건 칸: 최대 폭 + 2줄까지 (넘치면 …), 배지는 제목 위 한 줄 */}
-              <td className="wt-long" style={{ maxWidth: 260, minWidth: 160, cursor: readonly ? "default" : "pointer" }} onClick={() => !readonly && setEdit(dl)} title={dl.title}>
+              <td className="wt-long" style={{ maxWidth: 260, minWidth: readonly ? 160 : 130, cursor: readonly ? "default" : "pointer" }} onClick={() => !readonly && setEdit(dl)} title={dl.title}>
                 {(dl.droppedAt || isDone(dl) || dl.type === "ahchannel") && <div style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 2 }}>
                   <DroppedBadge dl={dl} />
                   {isDone(dl) && <span className="pill p-ok" style={{ fontSize: 10, flex: "none" }}><span className="d" />{T("완료")}</span>}
@@ -2509,7 +2603,16 @@ export function DealList({ deals, contents, readonly, creators, channel = "cc" }
               <td className="wt-long" style={{ color: "var(--muted)", maxWidth: 150 }} title={dl.client}><div className="clamp2">{dl.client}</div></td>
               <td className="wt-long" style={{ maxWidth: 100 }} title={withCode(dl.creatorName)}><div className="clamp2">{withCode(dl.creatorName)}</div></td>
               <td style={{ color: "var(--muted)" }}>{dl.manager}</td>
-              <td><span className={`pill ${dl.step >= 4 ? "p-ok" : "p-plan"}`}><span className="d" />{STEPS[dl.step]}</span></td>
+              <td className="dl-step"><span className={`pill ${dl.step >= 4 ? "p-ok" : "p-plan"}`}><span className="d" />{STEPS[dl.step]}</span></td>
+              {!readonly && <>
+                {/* 다음 할 일: 2줄까지(넘치면 …, 마우스를 올리면 전체) + 아래에 작게 기한·메일/슬랙 */}
+                <td className="wt-long dl-next" title={dl.nextAction ?? undefined}>
+                  {dl.needsCheck && <div className="dl-check-mini" title={dl.needsCheckReason ?? undefined}>⚠ {T("확인 필요")}</div>}
+                  <div className="clamp2" style={{ color: dl.nextAction ? "var(--ink)" : "var(--faint)" }}>{dl.nextAction || "—"}</div>
+                  {(dl.nextActionDue || dl.gmailThreadUrl || dl.slackThreadUrl) && <div className="dl-next-sub"><DueText dl={dl} /><ThreadLinks dl={dl} /></div>}
+                </td>
+                <td style={{ whiteSpace: "nowrap" }}><BallBadge b={dl.ballHolder} /></td>
+              </>}
               <td className="num">{yen(dl.fee)}</td>
               {readonly && <td style={{ whiteSpace: "nowrap" }}><DashBtn dl={dl} /></td>}
               {/* 「다음 →」만 밖에, 대시보드·수정·見送り는 「…」 메뉴 안으로 */}
@@ -2570,7 +2673,20 @@ export function DealList({ deals, contents, readonly, creators, channel = "cc" }
         );
       })}
     </div>}
-    {edit !== undefined && <DealEditModal deal={edit} deals={deals} contents={contents} creators={creators ?? []} defaultType={channel === "ahchannel" ? "ahchannel" : "creator"} onClose={() => setEdit(undefined)} onSaved={() => setTick((t) => t + 1)} />}
+    {edit !== undefined && <DealEditModal deal={edit} deals={deals} contents={contents} creators={creators ?? []} defaultType={channel === "ahchannel" ? "ahchannel" : "creator"} onClose={() => setEdit(undefined)} onSaved={() => setTick((t) => t + 1)}
+      // 휴대폰에서는 줄 버튼(「다음 →」·「⋯」)을 상세 화면 안에서 보여줌
+      mobileActions={mobile && edit ? {
+        onNext: edit.step < 8 && !edit.droppedAt ? () => { const dl = edit; dl.step++; setTick((t) => t + 1); setDealStep(dl.id, dl.step, dl.step - 1).catch(() => { }); } : undefined,
+        menu: [
+          edit.shareToken
+            ? { label: `🔗 ${T("대시보드")}`, href: `/pr/${edit.shareToken}`, title: T("의뢰사 공유 대시보드") }
+            : { label: `🔗 ${T("대시보드")}`, onClick: () => shareOpen(edit), title: T("의뢰사 공유 대시보드") },
+          edit.step >= 4 && { label: T("청구서"), onClick: () => { const dl = edit; setEdit(undefined); setInvoice(dl); } },
+          edit.droppedAt
+            ? { label: `↩ ${T("되돌리기")}`, disabled: busyDrop === edit.id, onClick: () => { const dl = edit; setEdit(undefined); undropDeal(dl); } }
+            : { label: T("見送り/드랍"), disabled: busyDrop === edit.id, onClick: () => { const dl = edit; setEdit(undefined); dropDeal(dl); }, title: T("삭제하지 않고 진행 중 목록에서 빼요") },
+        ],
+      } : undefined} />}
     {invoice && <InvoiceModal deal={invoice} onClose={() => setInvoice(null)} />}
   </>
   );
@@ -2620,7 +2736,7 @@ function InvoiceModal({ deal, onClose }: { deal: Deal; onClose: () => void }) {
   );
 }
 
-function DealEditModal({ deal, deals, contents, creators, onClose, onSaved, defaultType = "ahchannel" }: { deal: Deal | null; deals: Deal[]; contents: Content[]; creators: Creator[]; onClose: () => void; onSaved: () => void; defaultType?: DealType }) {
+function DealEditModal({ deal, deals, contents, creators, onClose, onSaved, defaultType = "ahchannel", mobileActions }: { deal: Deal | null; deals: Deal[]; contents: Content[]; creators: Creator[]; onClose: () => void; onSaved: () => void; defaultType?: DealType; mobileActions?: { onNext?: () => void; menu: (RowMenuItem | false | null | undefined)[] } }) {
   const isNew = !deal;
   const DRAFT_KEY = "cc-os.draft.deal.new"; // REQ-019: 입력 자동저장(신규 안건)
   const defaults: Deal = {
@@ -2659,7 +2775,7 @@ function DealEditModal({ deal, deals, contents, creators, onClose, onSaved, defa
       const origPermalink = existingContent?.permalink ?? "";
       const stepChanged = isNew ? f.step !== 0 : f.step !== origStep;
       let target: Deal;
-      if (deal) { const saved = await saveDeal(f, false, creators, !stepChanged); Object.assign(deal, saved); target = deal; }
+      if (deal) { const saved = await saveDeal(f, false, creators, !stepChanged, deal); Object.assign(deal, saved); target = deal; }
       else { const saved = await saveDeal(f, true, creators); deals.unshift(saved); target = saved; }
       // 관리자가 단계를 직접 바꾼 경우 이력 기록
       if (stepChanged) await logManualDealStep(target.id, origStep, f.step);
@@ -2695,6 +2811,28 @@ function DealEditModal({ deal, deals, contents, creators, onClose, onSaved, defa
       {isNew && restored && <div className="note" style={{ marginBottom: 12, background: "var(--accent-weak)", display: "flex", alignItems: "center", gap: 8, fontSize: 12.5 }}>
         💾 {T("작성 중이던 내용을 불러왔어요.")}<button className="btn sm" style={{ marginLeft: "auto" }} onClick={() => { clearDraft(); setF(defaults); }}>{T("새로 작성")}</button>
       </div>}
+      {deal?.needsCheck && <div className="dl-check-band" role="alert">⚠ <b>{T("확인 필요")}</b>{deal.needsCheckReason ? <>: {deal.needsCheckReason}</> : null}</div>}
+      {!isNew && mobileActions && <div className="dl-modal-actions">
+        <span style={{ fontSize: 14, color: "var(--muted)", marginRight: "auto" }}>{T("단계")}: <b style={{ color: "var(--ink)" }}>{f.step + 1}. {DEAL_STEPS[f.step]}</b></span>
+        {mobileActions.onNext && <button className="btn acc" onClick={() => { mobileActions.onNext?.(); if (deal) setF((s) => ({ ...s, step: deal.step })); }}>{T("다음")} →</button>}
+        <RowMenu items={mobileActions.menu} />
+      </div>}
+      {/* 진행 관리: 정기체크가 채우는 칸. 다음 할 일·기한·차례는 여기서 고쳐서 기존 「저장」으로 함께 저장 */}
+      <div className="dl-follow">
+        <div style={{ fontSize: 12.5, fontWeight: 700, marginBottom: 10, display: "flex", alignItems: "center", gap: 6 }}>📌 {T("진행 관리")}</div>
+        <Field label={T("다음 할 일")}><textarea style={{ ...inp, minHeight: 56 }} value={f.nextAction ?? ""} onChange={(e) => up("nextAction", e.target.value)} /></Field>
+        <div className="dl-form-grid" style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "0 14px" }}>
+          <Field label={T("기한")}><input style={inp} type="date" value={f.nextActionDue ?? ""} onChange={(e) => up("nextActionDue", e.target.value || null)} /></Field>
+          <Field label={T("차례")}><select style={inp} value={f.ballHolder ?? ""} onChange={(e) => up("ballHolder", e.target.value || null)}>
+            <option value="">—</option>{(Object.keys(BALL_KO) as BallHolder[]).map((b) => <option key={b} value={b}>{T(BALL_KO[b])}</option>)}
+          </select></Field>
+        </div>
+        {!isNew && <div className="dl-follow-info">
+          <span>{T("마지막 활동")}: {deal?.lastActivityAt ? <>{localDT(deal.lastActivityAt)} <StaleDot dl={deal} /></> : "—"}</span>
+          {deal?.gmailThreadUrl && <a href={deal.gmailThreadUrl} target="_blank" rel="noreferrer"><MailIcon /> {T("메일 스레드")}</a>}
+          {deal?.slackThreadUrl && <a href={deal.slackThreadUrl} target="_blank" rel="noreferrer"><ChatIcon /> {T("슬랙 스레드")}</a>}
+        </div>}
+      </div>
       {!isNew && <div style={{ marginBottom: 12, padding: "10px 12px", background: "var(--surface-2)", borderRadius: 10, display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
         <span style={{ fontSize: 12.5, fontWeight: 700 }}>🔗 {T("의뢰사 공유 대시보드")}</span>
         <button className="btn sm acc" onClick={shareLink}>{shareCopied ? T("복사됨 ✓") : (deal?.shareToken || shareUrl ? T("링크 복사") : T("공유 링크 생성"))}</button>
@@ -2703,7 +2841,7 @@ function DealEditModal({ deal, deals, contents, creators, onClose, onSaved, defa
       </div>}
       <Field label={T("안건명")}><input style={inp} value={f.title} onChange={(e) => up("title", e.target.value)} /></Field>
       <Field label={T("요청사 콘텐츠 브리핑")}><textarea style={{ ...inp, minHeight: 64 }} value={f.brief ?? ""} onChange={(e) => up("brief", e.target.value)} /></Field>
-      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "0 14px" }}>
+      <div className="dl-form-grid" style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "0 14px" }}>
         <Field label={T("안건 유형")}><select style={inp} value={f.type} onChange={(e) => up("type", e.target.value)}><option value="ahchannel">{T("ah!channel 인입")}</option><option value="creator">{T("크리에이터 개별")}</option></select></Field>
         <Field label={T("의뢰 회사")}><input style={inp} value={f.client} onChange={(e) => up("client", e.target.value)} /></Field>
         <Field label={T("크리에이터")}><select style={inp} value={f.creatorName} onChange={(e) => up("creatorName", e.target.value)}>{sortedCreators.map((c) => <option key={c.id} value={c.name}>{withCode(c.name)}</option>)}</select></Field>
