@@ -4,7 +4,7 @@ import type { Session } from "@/lib/auth/session";
 import { getData } from "@/lib/data";
 import { t, setCurrentLang, type Lang } from "@/lib/i18n";
 import { Avatar } from "./Avatar";
-import { AdminView, BrandView, CreatorView, AhChannelView, type Bundle } from "./dashboards";
+import { AdminView, BrandView, CreatorView, AhChannelView, BRAND_ALL, type Bundle } from "./dashboards";
 import { Modal, Field, inp } from "./Modal";
 import { IgLinkHandler } from "./IgConnect";
 import { changePassword } from "@/lib/auth/supabaseAuth";
@@ -12,12 +12,14 @@ import { changePassword } from "@/lib/auth/supabaseAuth";
 type NavItem = [string, string];               // [key, 중분류 라벨]
 type NavGroup = { group: string; items: NavItem[] }; // group="" 이면 대분류 헤더 없이 단독 노출
 const NAV: Record<string, NavGroup[]> = {
+  // 운영진 메뉴: 하는 일 순서로 묶음 (화면 내용은 그대로). PR 안건·ah!channel PR 안건·PR 인박스는 「PR 안건」 화면 안의 탭.
   admin: [
     { group: "", items: [["a-matrix", "대시보드"]] },
-    { group: "크리에이터", items: [["a-roster", "크리에이터 관리"], ["a-insights", "크리에이터 인사이트"], ["a-feedback", "CC 피드백"], ["a-cost", "비용 관리"], ["a-conn", "연동 상태"]] },
-    { group: "브랜드", items: [["a-brands", "브랜드 관리"]] },
-    { group: "PR · 콘텐츠", items: [["a-deals", "PR 안건"], ["a-deals-ah", "ah!channel PR 안건"], ["a-pr-inbox", "PR 인박스"], ["a-clients", "의뢰사 관리"], ["a-assign", "배정 관리"], ["a-orient", "오리엔시트"], ["a-schedule", "제작 일정"], ["a-archive", "콘텐츠 아카이브"], ["a-secondary", "2차 활용"], ["a-risk", "계약 리스크"]] },
-    { group: "매출 · 운영", items: [["a-revenue", "매출 대시보드"], ["a-billing", "브랜드 청구 현황"], ["a-payroll", "급여명세서"], ["a-accounts", "계정·권한"]] },
+    { group: "제작", items: [["a-assign", "배정 관리"], ["a-orient", "오리엔시트"], ["a-schedule", "제작 일정"]] },
+    { group: "PR 안건", items: [["a-deals", "PR 안건"], ["a-clients", "의뢰사 관리"]] },
+    { group: "크리에이터", items: [["a-roster", "크리에이터 관리"], ["a-insights", "크리에이터 인사이트"], ["a-feedback", "CC 피드백"]] },
+    { group: "브랜드", items: [["a-brands", "브랜드 관리"], ["a-billing", "브랜드 청구 현황"]] },
+    { group: "설정", items: [["a-accounts", "계정·권한"], ["a-conn", "연동 상태"]] },
   ],
   brand: [
     { group: "", items: [["b-dash", "대시보드"]] },
@@ -35,15 +37,27 @@ const NAV: Record<string, NavGroup[]> = {
     { group: "PR", items: [["ah-deals", "PR 안건"]] },
   ],
 };
+// 메뉴에서만 숨긴 화면 (코드·URL은 그대로 — 메뉴 맨 아래 「숨긴 메뉴 보기」로만 접근)
+const HIDDEN_NAV: Record<string, NavItem[]> = {
+  admin: [["a-archive", "콘텐츠 아카이브"], ["a-secondary", "2차 활용"], ["a-risk", "계약 리스크"], ["a-revenue", "매출 대시보드"], ["a-payroll", "급여명세서"], ["a-cost", "비용 관리"]],
+};
+// 메뉴에는 없지만 화면 안 탭으로 들어가는 화면 (링크·뒤로가기로 열 수 있게)
+const TAB_NAV: Record<string, NavItem[]> = {
+  admin: [["a-deals-ah", "ah!channel PR 안건"], ["a-pr-inbox", "PR 인박스"]],
+};
+// 탭 화면 → 메뉴에서 불이 켜질 항목
+const TAB_PARENT: Record<string, string> = { "a-deals-ah": "a-deals", "a-pr-inbox": "a-deals" };
 const flatNav = (role: string): NavItem[] => NAV[role].flatMap((g) => g.items);
-// 모바일 하단 고정 네비 — 역할별 자주 쓰는 탭
+const allNav = (role: string): NavItem[] => [...flatNav(role), ...(HIDDEN_NAV[role] ?? []), ...(TAB_NAV[role] ?? [])];
+// 모바일 하단 고정 네비 — 역할별 자주 쓰는 탭. MORE_KEY = 전체 메뉴(☰) 열기
+const MORE_KEY = "__more";
 const BOT_NAV: Record<string, { key: string; label: string; icon: string }[]> = {
   admin: [
     { key: "a-matrix", label: "대시보드", icon: "🏠" },
     { key: "a-schedule", label: "제작 일정", icon: "🗓" },
     { key: "a-deals", label: "PR 안건", icon: "📥" },
-    { key: "a-roster", label: "크리에이터", icon: "👥" },
-    { key: "a-brands", label: "브랜드", icon: "🏢" },
+    { key: "a-assign", label: "배정", icon: "🧩" },
+    { key: MORE_KEY, label: "더보기", icon: "☰" },
   ],
   brand: [
     { key: "b-dash", label: "대시보드", icon: "🏠" },
@@ -114,8 +128,16 @@ export function AppShell({ session, onLogout }: { session: Session; onLogout: ()
   const [pwOpen, setPwOpen] = useState(false);
   // 관리자 전용: 다른 브랜드/크리에이터 어드민으로 들어가 보기 (View as)
   const [viewAs, setViewAs] = useState<{ role: "brand" | "creator"; scope: string } | null>(null);
+  // 여러 브랜드를 보는 브랜드 계정: 「全ブランド」(기본) ↔ 브랜드 1개 전환
+  const myBrands = session.role === "brand" ? (session.scopes ?? [session.scope]) : [];
+  const multiBrand = myBrands.length >= 2;
+  const [brandSel, setBrandSel] = useState<string>(multiBrand ? BRAND_ALL : session.scope);
+  // 운영진: 숨긴 메뉴 보기 (이 PC에만 기억)
+  const [showHidden, setShowHidden] = useState(false);
+  useEffect(() => { try { setShowHidden(localStorage.getItem("creatoros.showHidden") === "1"); } catch { } }, []);
+  function toggleHidden() { setShowHidden((v) => { try { localStorage.setItem("creatoros.showHidden", v ? "0" : "1"); } catch { } return !v; }); }
   const effRole = viewAs ? viewAs.role : session.role;
-  const effScope = viewAs ? viewAs.scope : session.scope;
+  const effScope = viewAs ? viewAs.scope : session.role === "brand" ? brandSel : session.scope;
 
   // 화면 전환 → URL 해시 반영 (공유 가능한 링크)
   const go = (key: string) => {
@@ -132,7 +154,7 @@ export function AppShell({ session, onLogout }: { session: Session; onLogout: ()
   }
   // 딥링크: URL 해시로 진입/뒤로가기 시 해당 화면 복원
   useEffect(() => {
-    const keys = flatNav(effRole).map((n) => n[0]);
+    const keys = allNav(effRole).map((n) => n[0]);
     const apply = () => { try { const h = decodeURIComponent(location.hash.replace(/^#/, "")); if (keys.includes(h)) setPane(h); } catch { } };
     apply();
     window.addEventListener("hashchange", apply);
@@ -170,7 +192,18 @@ export function AppShell({ session, onLogout }: { session: Session; onLogout: ()
 
   setCurrentLang(lang); // 렌더 시 전역 언어 반영 → 하위 트리의 T()가 현재 언어로 동작
   const groups = NAV[effRole];
-  const currentLabel = flatNav(effRole).find((n) => n[0] === pane)?.[1] ?? "";
+  const currentLabel = allNav(effRole).find((n) => n[0] === (TAB_PARENT[pane] ?? pane))?.[1] ?? "";
+  const navActive = TAB_PARENT[pane] ?? pane;
+  const hiddenItems = HIDDEN_NAV[effRole] ?? [];
+  const scopeLabel = effScope === BRAND_ALL ? t("전체 브랜드", lang) : effScope;
+  // 여러 브랜드 계정용 전환 선택칸 (PC·휴대폰 모두 헤더에 표시)
+  const brandSwitch = multiBrand && !viewAs ? (
+    <select value={brandSel} onChange={(e) => setBrandSel(e.target.value)} title={t("볼 브랜드", lang)} aria-label={t("볼 브랜드", lang)}
+      style={{ fontFamily: "var(--body)", fontSize: 12.5, fontWeight: 700, padding: "0 8px", height: 34, borderRadius: 9, border: "1px solid var(--accent)", background: "var(--accent-weak)", color: "var(--accent-ink)", maxWidth: 150 }}>
+      <option value={BRAND_ALL}>{t("전체 브랜드", lang)}</option>
+      {myBrands.map((b) => <option key={b} value={b}>{b}</option>)}
+    </select>
+  ) : null;
   const titleText = t(currentLabel, lang);
   // 모바일: 긴 제목(일본어 등)은 글자를 조금 줄이고 2줄까지 허용 (PC에는 영향 없음 — CSS가 모바일 폭에서만 적용)
   const titleLong = titleText.length > 8;
@@ -211,12 +244,20 @@ export function AppShell({ session, onLogout }: { session: Session; onLogout: ()
           <div key={gi} className="navgroup">
             {g.group && <div className="navgroup-h">{t(g.group, lang)}</div>}
             {g.items.map(([key, label]) => (
-              <button key={key} className={`navitem ${g.group ? "sub" : ""} ${pane === key ? "active" : ""}`} onClick={() => go(key)}>
+              <button key={key} className={`navitem ${g.group ? "sub" : ""} ${navActive === key ? "active" : ""}`} onClick={() => go(key)}>
                 {t(label, lang)}
               </button>
             ))}
           </div>
         ))}
+        {hiddenItems.length > 0 && (
+          <div className="navgroup">
+            <button className="navitem sub" style={{ color: "var(--faint)", fontSize: 12.5 }} onClick={toggleHidden}>{showHidden ? "▾ " + t("숨긴 메뉴 닫기", lang) : "▸ " + t("숨긴 메뉴 보기", lang)}</button>
+            {showHidden && hiddenItems.map(([key, label]) => (
+              <button key={key} className={`navitem sub ${pane === key ? "active" : ""}`} style={{ opacity: 0.8 }} onClick={() => go(key)}>{t(label, lang)}</button>
+            ))}
+          </div>
+        )}
         {(EXTERNAL_NAV[effRole] ?? []).length > 0 && (
           <div className="navgroup">
             <div className="navgroup-h">{t("바로가기", lang)}</div>
@@ -251,11 +292,12 @@ export function AppShell({ session, onLogout }: { session: Session; onLogout: ()
       <div className="main">
         <div className={viewAs ? "topbar tb-viewas" : "topbar"}>
           <button className="iconbtn nav-open" title={t("메뉴", lang)} onClick={() => setNavOpen(true)}>☰</button>
-          <div className="tb-title" style={{ minWidth: 0 }}><h1 className={`${titleLong ? "tb-long" : ""} ${lang === "ko" ? "tb-ko" : ""}`.trim() || undefined}>{titleText}</h1><div className="sub">{month} · {effRole === "admin" ? "81degree" : effScope}</div></div>
+          <div className="tb-title" style={{ minWidth: 0 }}><h1 className={`${titleLong ? "tb-long" : ""} ${lang === "ko" ? "tb-ko" : ""}`.trim() || undefined}>{titleText}</h1><div className="sub">{month} · {effRole === "admin" ? "81degree" : scopeLabel}</div></div>
           <div className="spacer" />
           <div className="tb-controls">
           {/* 관리자 전용: 다른 어드민으로 전환 (모바일에선 ☰ 메뉴 안으로) / 복귀 (모바일에서도 헤더에 그대로) */}
           {viewAsSelect("tb-pc")}
+          {brandSwitch}
           {viewAs && <button className="iconbtn tb-back" style={{ width: "auto", padding: "0 12px", fontSize: 12.5, fontWeight: 700, background: "var(--accent-weak)", color: "var(--accent-ink)" }} onClick={() => enterViewAs(null)}>← {t("관리자로", lang)}</button>}
           {/* PC용 월 선택 (모바일에선 아래 tb-mob 으로 대체) */}
           <select className="tb-pc" value={month} onChange={(e) => setMonth(e.target.value)} title={t("기준 월", lang)}
@@ -284,13 +326,13 @@ export function AppShell({ session, onLogout }: { session: Session; onLogout: ()
           </div>}
           {!d ? <div className="placeholder">불러오는 중…</div>
             : effRole === "admin" ? <AdminView key={reloadN} pane={pane} d={d} month={month} email={session.email} onNav={go} />
-            : effRole === "brand" ? <BrandView key={reloadN} pane={pane} d={d} scope={effScope} month={month} />
+            : effRole === "brand" ? <BrandView key={reloadN} pane={pane} d={d} scope={effScope} scopes={viewAs ? undefined : myBrands} month={month} />
             : effRole === "ahchannel" ? <AhChannelView key={reloadN} pane={pane} session={{ email: session.email, scope: session.scope }} month={month} onNav={go} />
             : <CreatorView key={reloadN} pane={pane} d={d} scope={effScope} month={month} onNav={go} />}
         </div>
         <nav className="botnav">
           {(BOT_NAV[effRole] ?? []).map((it) => (
-            <button key={it.key} className={`botnav-item ${pane === it.key ? "active" : ""}`} onClick={() => go(it.key)}>
+            <button key={it.key} className={`botnav-item ${navActive === it.key || (it.key === MORE_KEY && navOpen) ? "active" : ""}`} onClick={() => it.key === MORE_KEY ? setNavOpen(true) : go(it.key)}>
               <span className="bi">{it.icon}</span><span className="bl">{t(it.label, lang)}</span>
             </button>
           ))}

@@ -7,6 +7,7 @@ import type { NextRequest } from "next/server";
 import type { ReelRaw } from "@/lib/ingest/provider";
 import { getAdminClient } from "@/lib/supabase/admin";
 import { upsertReelsToContents } from "./sync";
+import { isDisabledUser, DISABLED_MSG } from "@/lib/auth/active";
 
 const API_VERSION = "v21.0";
 /** 과거분 일괄 수집 시작일 */
@@ -202,6 +203,8 @@ export async function requireAdmin(req: NextRequest): Promise<{ admin: SupabaseC
   if (!token) return { error: "로그인 필요", status: 401 };
   const { data: { user } } = await createClient(url, anonKey).auth.getUser(token);
   if (!user) return { error: "인증 실패", status: 401 };
+
+  if (await isDisabledUser(user.id)) return { error: DISABLED_MSG, status: 403 };
   let admin: SupabaseClient;
   try { admin = getAdminClient(); } catch { return { error: "service role 미설정", status: 500 }; }
   const { data: caller } = await admin.from("profiles").select("role").eq("id", user.id).maybeSingle();

@@ -1,7 +1,7 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { findAccount, saveSession, type Session } from "@/lib/auth/session";
-import { sendMagicLink, signInPassword } from "@/lib/auth/supabaseAuth";
+import { sendMagicLink, signInPassword, DISABLED_FLAG } from "@/lib/auth/supabaseAuth";
 import { supabaseConfigured } from "@/lib/supabase/client";
 import { toLoginEmail } from "@/lib/roles";
 
@@ -12,13 +12,18 @@ export function Login({ onDemoLogin }: { onDemoLogin: (s: Session) => void }) {
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
   const real = supabaseConfigured();
+  // 비활성화된 계정으로 로그인했거나, 로그인 중에 비활성화된 경우 안내 (일본어 + 한국어)
+  const DISABLED_TEXT = "このアカウントは無効になっています。管理者にお問い合わせください。 / 비활성화된 계정입니다. 관리자에게 문의해주세요.";
+  useEffect(() => {
+    try { if (sessionStorage.getItem(DISABLED_FLAG)) { sessionStorage.removeItem(DISABLED_FLAG); setErr(DISABLED_TEXT); } } catch { /* ignore */ }
+  }, []);
 
   async function pwLogin() {
     if (!email.trim() || !pw) { setErr("아이디와 비밀번호를 입력해주세요"); return; }
     setBusy(true); setErr("");
     const { error } = await signInPassword(toLoginEmail(email), pw);
     setBusy(false);
-    if (error) { setErr(error.message); return; }
+    if (error) { setErr(/banned/i.test(error.message) ? DISABLED_TEXT : error.message); return; }
     // 세션 변화는 page.tsx의 onAuthChange가 감지
   }
 

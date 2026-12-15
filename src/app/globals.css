@@ -622,3 +622,6 @@
     #invoice table { page-break-inside: auto; width: 100% !important; }
     #invoice tr, #invoice img { page-break-inside: avoid; }
   }
+
+  /* 휴대폰 폭에서 숨기는 표 칸 (계정·권한 등) */
+  @media (max-width:860px){ .m-hide{display:none} }

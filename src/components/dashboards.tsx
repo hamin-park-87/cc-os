@@ -211,9 +211,17 @@ export function AdminView({ pane, d, month, email, onNav }: { pane: string; d: B
   if (pane === "a-schedule") return <ScheduleEditor d={d} includeDeals month={month} />;
   if (pane === "a-orient") return <OrientSheets d={d} mode="admin" month={month} />;
   if (pane === "a-assign") return <AssignEditor d={dNM} month={month} />;
-  if (pane === "a-deals") return <DealList deals={d.deals.filter((x) => x.type !== "ahchannel")} contents={d.contents} creators={d.creators} channel="cc" />;
-  if (pane === "a-deals-ah") return <DealList deals={d.deals.filter((x) => x.type === "ahchannel")} contents={d.contents} creators={d.creators} channel="ahchannel" />;
-  if (pane === "a-pr-inbox") return <PrInboxView />;
+  // PR 안건 · ah!channel PR 안건 · PR 인박스 = 메뉴 1개, 화면 위 탭으로 전환 (각 탭은 기존 화면 그대로)
+  if (pane === "a-deals" || pane === "a-deals-ah" || pane === "a-pr-inbox") return (<>
+    <div className="subtabs" style={{ marginTop: 0 }}>
+      {([["a-deals", "CC PR 안건"], ["a-deals-ah", "ah!channel PR 안건"], ["a-pr-inbox", "PR 인박스"]] as const).map(([k, l]) => (
+        <button key={k} className={pane === k ? "active" : ""} onClick={() => onNav?.(k)}>{T(l)}</button>
+      ))}
+    </div>
+    {pane === "a-deals" ? <DealList deals={d.deals.filter((x) => x.type !== "ahchannel")} contents={d.contents} creators={d.creators} channel="cc" />
+      : pane === "a-deals-ah" ? <DealList deals={d.deals.filter((x) => x.type === "ahchannel")} contents={d.contents} creators={d.creators} channel="ahchannel" />
+      : <PrInboxView />}
+  </>);
   if (pane === "a-clients") return <ClientsTable d={d} />;
   if (pane === "a-revenue") return <RevenueTable d={d} month={month} />;
   if (pane === "a-billing") return <BrandBillingView brands={d.brands} creators={dNM.creators} contracts={d.contracts} month={month} />;
@@ -2298,97 +2306,225 @@ function Insights({ creators, contents, onNav }: { creators: Creator[]; contents
   </>);
 }
 
-/* 계정·권한 */
+/* 계정·권한 — 역할별 묶음 · 검색 · 비활성화 · 볼 수 있는 브랜드 · 중복 표시 */
+const ACC_GROUPS: { role: string; label: string }[] = [
+  { role: "admin", label: "운영진" }, { role: "creator", label: "크리에이터" }, { role: "brand", label: "브랜드" }, { role: "ahchannel", label: "ah!channel" },
+];
+// 사람이 알아보는 이름: 크리에이터 = CC코드 이름 / 브랜드 = 연결 브랜드명 / 운영진 = 표시 이름(없으면 이메일 앞부분)
+function accName(a: AccountRow): string {
+  const idHead = displayId(a.email).split("@")[0];
+  if (a.role === "creator") return a.creatorName ? `${a.creatorCode ? a.creatorCode + " " : ""}${a.creatorName}` : idHead;
+  if (a.role === "brand") return a.brandNames?.length ? a.brandNames.join(" / ") : idHead;
+  return a.displayName || idHead;
+}
+async function adminFetch(path: string, body: unknown): Promise<{ ok: boolean; j: Record<string, unknown> }> {
+  const { data: { session } } = await getSupabase().auth.getSession();
+  if (!session) return { ok: false, j: { error: T("관리자 로그인이 필요합니다 (비밀번호로 로그인 후)") } };
+  const res = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${session.access_token}` }, body: JSON.stringify(body) });
+  const j = await res.json().catch(() => ({}));
+  return { ok: res.ok, j };
+}
 function AccountsTable({ creators, brands, email }: { creators: Creator[]; brands?: Brand[]; email?: string }) {
   const master = isMaster(email);
-  const [, setTick] = useState(0);
   const [invite, setInvite] = useState(false);
   const [bulk, setBulk] = useState(false);
-  const [rows, setRows] = useState<AccountRow[]>([]);
+  const [rows, setRows] = useState<AccountRow[] | null>(null);
+  const [allBrands, setAllBrands] = useState<{ id: string; name: string; code?: string | null }[]>([]);
+  const [myId, setMyId] = useState<string | null>(null);
+  const [q, setQ] = useState("");
+  const [showOff, setShowOff] = useState(false);
   const [sel, setSel] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState(false);
-  const [fRole, setFRole] = useState("");
   const [pwTarget, setPwTarget] = useState<AccountRow | null>(null);
   const [idTarget, setIdTarget] = useState<AccountRow | null>(null);
-  // 계정 소속 → 고유번호(CC/BR) 매핑
-  const codeOf = (a: AccountRow) => a.role === "creator" ? (creators.find((c) => c.name === a.scope)?.code ?? null)
-    : a.role === "brand" ? (brands?.find((b) => b.name === a.scope)?.code ?? null) : null;
+  const [offTarget, setOffTarget] = useState<AccountRow | null>(null);
+  const [brandTarget, setBrandTarget] = useState<AccountRow | null>(null);
   const load = useCallback(async () => {
-    if (!supabaseConfigured()) { setRows(ACCOUNTS.map((a, i) => ({ id: String(i), email: a.email, role: a.role, scope: a.scope, status: a.status, lastLogin: a.lastLogin }))); return; }
+    if (!supabaseConfigured()) {
+      // 연습용 예시 데이터
+      setRows(ACCOUNTS.map((a, i) => {
+        const cr = a.role === "creator" ? creators.find((c) => c.name === a.scope) : undefined;
+        return { id: String(i), email: a.email, role: a.role, scope: a.scope, status: a.status, lastLogin: a.lastLogin, displayName: null,
+          creatorName: cr?.name ?? null, creatorCode: cr?.code ?? null, brandIds: [], brandNames: a.role === "brand" ? [a.scope] : [], duplicate: false };
+      }));
+      setAllBrands((brands ?? []).map((b) => ({ id: b.id, name: b.name, code: b.code })));
+      return;
+    }
     try {
       const sb = getSupabase();
       // 세션이 아직 복원 안 됐으면 갱신 시도(리다이렉트 직후·새로고침 레이스 대비)
       let { data: { session } } = await sb.auth.getSession();
       if (!session) { const r = await sb.auth.refreshSession(); session = r.data.session; }
       if (session) {
+        setMyId(session.user.id);
         const call = (tok: string) => fetch("/api/account/list", { headers: { Authorization: `Bearer ${tok}` } });
         let res = await call(session.access_token);
         if (res.status === 401) { // 토큰 만료 → 갱신 후 1회 재시도
           const r = await sb.auth.refreshSession();
           if (r.data.session) res = await call(r.data.session.access_token);
         }
-        if (res.ok) { const j = await res.json(); setRows(j.rows ?? []); return; }
+        if (res.ok) { const j = await res.json(); setRows(j.rows ?? []); setAllBrands(j.brands ?? []); return; }
       }
     } catch { /* fallback */ }
     getAccounts().then(setRows).catch(() => setRows([]));
-  }, []);
+  }, [creators, brands]);
   useEffect(() => { load(); }, [load]);
-  const filtered = rows.filter((a) => !fRole || a.role === fRole);
-  const ROLE: Record<string, string> = { admin: T("관리자"), brand: T("브랜드"), creator: T("크리에이터"), ahchannel: T("ah!channel 에디터") };
+
   const ST: Record<string, [string, string]> = { active: ["p-ok", T("활성")], pending: ["p-warn", T("초대중")], disabled: ["p-plan", T("비활성")] };
-  const toggle = (id: string) => setSel((s) => { const n = new Set(s); n.has(id) ? n.delete(id) : n.add(id); return n; });
+  const qq = q.trim().toLowerCase();
+  const match = (a: AccountRow) => !qq || [accName(a), a.email, a.creatorCode ?? "", ...(a.brandNames ?? [])].join(" ").toLowerCase().includes(qq);
+  const list = (rows ?? []).filter(match).sort((a, b) => accName(a).localeCompare(accName(b), "ja"));
+  const on = list.filter((a) => a.status !== "disabled");
+  const off = list.filter((a) => a.status === "disabled");
+
+  async function reactivate(a: AccountRow) {
+    setBusy(true);
+    const { ok, j } = await adminFetch("/api/account/status", { id: a.id, active: true });
+    setBusy(false);
+    if (!ok) { alert(T("처리 실패: ") + String(j.error ?? "")); return; }
+    load();
+  }
   async function bulkDelete() {
     const ids = [...sel];
     if (!ids.length || !confirm(`${T("선택한")} ${ids.length}${T("개 계정을 삭제할까요? 되돌릴 수 없습니다.")}`)) return;
     setBusy(true);
-    try {
-      const { data: { session } } = await getSupabase().auth.getSession();
-      if (!session) { alert(T("관리자 로그인이 필요합니다 (비밀번호로 로그인 후)")); setBusy(false); return; }
-      const res = await fetch("/api/account/delete", { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${session.access_token}` }, body: JSON.stringify({ ids }) });
-      const j = await res.json().catch(() => ({}));
-      if (!res.ok) alert(T("삭제 실패: ") + (j.error || res.status));
-      else if (j.errors?.length) alert(`${j.ok}${T("개 삭제")} · ${j.errors.join(", ")}`);
-      setSel(new Set()); load();
-    } catch (e) { alert(T("삭제 실패: ") + (e as Error).message); }
-    setBusy(false); setTick((t) => t + 1);
+    const { ok, j } = await adminFetch("/api/account/delete", { ids });
+    if (!ok) alert(T("삭제 실패: ") + String(j.error ?? ""));
+    else if (Array.isArray(j.errors) && j.errors.length) alert(`${j.ok}${T("개 삭제")} · ${(j.errors as string[]).join(", ")}`);
+    setSel(new Set()); setBusy(false); load();
   }
+  const linkCell = (a: AccountRow) => {
+    if (a.role === "admin") return <span style={{ color: "var(--muted)" }}>81degree</span>;
+    if (a.role === "ahchannel") return <span style={{ color: "var(--muted)" }}>ah!channel</span>;
+    if (a.role === "creator") return a.creatorName
+      ? <span className="chip">{a.creatorCode ? a.creatorCode + " · " : ""}{a.creatorName}{a.creatorDormant ? ` (${T("휴면")})` : ""}</span>
+      : <span style={{ color: "var(--faint)", fontSize: 12.5 }}>{T("연결된 CC 없음 → 크리에이터 관리에서 연결")}</span>;
+    return a.brandNames?.length
+      ? <span style={{ display: "inline-flex", flexWrap: "wrap", gap: 4 }}>{a.brandNames.map((n) => <span key={n} className="chip">{n}</span>)}</span>
+      : <span style={{ color: "var(--faint)", fontSize: 12.5 }}>{T("연결된 브랜드 없음 → 「볼 수 있는 브랜드」에서 선택")}</span>;
+  };
+  const menu = (a: AccountRow) => {
+    const self = a.id === myId;
+    const adminLocked = a.role === "admin" && !master;
+    return <RowMenu items={[
+      { label: T("아이디 변경"), onClick: () => setIdTarget(a) },
+      { label: T("비번 변경"), onClick: () => setPwTarget(a) },
+      a.role === "brand" && { label: T("볼 수 있는 브랜드"), onClick: () => setBrandTarget(a) },
+      a.status === "disabled"
+        ? { label: T("다시 활성화"), onClick: () => reactivate(a), disabled: busy || adminLocked }
+        : { label: T("비활성화"), danger: true, onClick: () => setOffTarget(a), disabled: self || adminLocked,
+            title: self ? T("본인 계정은 비활성화할 수 없습니다") : adminLocked ? T("관리자 계정은 마스터 관리자만 비활성화할 수 있습니다") : undefined },
+    ]} />;
+  };
+  const table = (items: AccountRow[], offMode = false) => (
+    <div className="tablewrap"><table className="acc-table"><thead><tr>
+      {offMode && master && <th style={{ width: 34 }}></th>}
+      <th>{T("이름")}</th><th className="m-hide">{T("로그인 ID")}</th><th>{T("상태")}</th><th className="m-hide">{T("마지막 로그인")}</th><th>{T("연결된 CC·브랜드")}</th><th style={{ width: 44 }}></th>
+    </tr></thead><tbody>
+      {items.map((a) => (
+        <tr key={a.id}>
+          {offMode && master && <td><input type="checkbox" checked={sel.has(a.id)} onChange={() => setSel((s) => { const n = new Set(s); if (n.has(a.id)) n.delete(a.id); else n.add(a.id); return n; })} aria-label={a.email} /></td>}
+          <td style={{ whiteSpace: "normal" }}><b>{accName(a)}</b>{a.id === myId && <span style={{ marginLeft: 6, fontSize: 11.5, color: "var(--faint)" }}>({T("나")})</span>}
+            {a.duplicate && <span className="pill p-warn" style={{ marginLeft: 6 }} title={T("같은 CC·브랜드에 계정이 2개 이상 있어요. 쓰지 않는 계정은 비활성화하세요.")}><span className="d" />{T("중복 가능성")}</span>}</td>
+          <td className="m-hide num" style={{ color: "var(--muted)", overflowWrap: "anywhere", whiteSpace: "normal" }}>{displayId(a.email)}</td>
+          <td><span className={`pill ${(ST[a.status] ?? ST.active)[0]}`}><span className="d" />{(ST[a.status] ?? ST.active)[1]}</span></td>
+          <td className="m-hide num" style={{ color: "var(--muted)" }}>{localDT(a.lastLogin) ?? T("로그인 기록 없음")}</td>
+          <td style={{ whiteSpace: "normal" }}>{linkCell(a)}</td>
+          <td style={{ textAlign: "right" }}>{menu(a)}</td>
+        </tr>
+      ))}
+    </tbody></table></div>
+  );
+
   return (<>
     <div className="sec-h" style={{ marginTop: 0 }}><h2>{T("계정·권한")}</h2>
       <span style={{ display: "flex", gap: 8 }}>
-        {master && sel.size > 0 && <button className="btn" style={{ color: "var(--critical)", borderColor: "var(--critical)" }} disabled={busy} onClick={bulkDelete}>{T("선택 삭제")} ({sel.size})</button>}
         <button className="btn" onClick={() => setBulk(true)}>{T("일괄 등록")}</button>
         <button className="btn acc" onClick={() => setInvite(true)}>+ {T("계정 생성")}</button>
       </span></div>
-    {!master && <div style={{ fontSize: 12, color: "var(--faint)", marginBottom: 10 }}>{T("※ 계정 삭제·관리자 생성은 마스터 관리자만 가능합니다.")}</div>}
     <div className="filterbar">
-      <select value={fRole} onChange={(e) => setFRole(e.target.value)}>
-        <option value="">{T("전체")}</option><option value="admin">{T("관리자")}</option><option value="brand">{T("브랜드")}</option><option value="creator">{T("크리에이터")}</option>
-      </select>
-      <span className="count">{filtered.length}{T("명")}</span>
+      <input style={{ ...inp, maxWidth: 420 }} value={q} onChange={(e) => setQ(e.target.value)} placeholder={T("검색: 이름·이메일·CC코드·브랜드명")} aria-label={T("검색")} />
+      <span className="count">{on.length}{T("명")}</span>
     </div>
-    <div className="tablewrap"><table><thead><tr>
-      {master && <th style={{ width: 34 }}><input type="checkbox" checked={filtered.length > 0 && filtered.every((a) => sel.has(a.id))} onChange={() => { const all = filtered.every((a) => sel.has(a.id)); setSel(all ? new Set() : new Set(filtered.map((a) => a.id))); }} aria-label={T("전체 선택")} /></th>}
-      <th>{T("이메일")}</th><th>{T("역할")}</th><th>{T("고유번호")}</th><th>{T("소속")}</th><th>{T("상태")}</th><th>{T("마지막 로그인")}</th><th></th>
-    </tr></thead><tbody>
-      {filtered.map((a) => (
-        <tr key={a.id} style={master && sel.has(a.id) ? { background: "var(--accent-weak)" } : undefined}>
-          {master && <td><input type="checkbox" checked={sel.has(a.id)} onChange={() => toggle(a.id)} aria-label={a.email} /></td>}
-          <td><b>{displayId(a.email)}</b></td><td><span className={`pill ${a.role === "admin" ? "p-ok" : "p-plan"}`}><span className="d" />{ROLE[a.role]}</span></td>
-          <td className="num" style={{ color: codeOf(a) ? "var(--ink)" : "var(--faint)", fontWeight: 600 }}>{codeOf(a) ?? "—"}</td>
-          <td>{a.role === "admin" ? "81degree" : <span className="chip">{a.scope}</span>}</td>
-          <td><span className={`pill ${(ST[a.status] ?? ST.active)[0]}`}><span className="d" />{(ST[a.status] ?? ST.active)[1]}</span></td>
-          <td className="num" style={{ color: "var(--muted)" }}>{localDT(a.lastLogin) ?? T("로그인 기록 없음")}</td>
-          <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
-            <button className="btn" style={{ padding: "6px 11px", fontSize: 12, marginRight: 6 }} onClick={() => setIdTarget(a)}>{T("아이디 변경")}</button>
-            <button className="btn" style={{ padding: "6px 11px", fontSize: 12 }} onClick={() => setPwTarget(a)}>{T("비번 변경")}</button></td></tr>
-      ))}
-    </tbody></table></div>
-    {!filtered.length && <div className="placeholder">{T("등록된 계정이 없어요.")}</div>}
+    {rows === null ? <div className="placeholder">{T("불러오는 중…")}</div> : <>
+      {ACC_GROUPS.map((g) => {
+        const items = on.filter((a) => a.role === g.role);
+        if (!items.length) return null;
+        const dup = items.filter((a) => a.duplicate).length;
+        return <div key={g.role} style={{ marginBottom: 18 }}>
+          <div className="sec-h" style={{ margin: "6px 0 8px" }}><h2 style={{ fontSize: 15 }}>{T(g.label)} <span style={{ color: "var(--faint)", fontWeight: 600 }}>({items.length})</span></h2>
+            {dup > 0 && <span className="hint" style={{ color: "var(--warning)" }}>{T("중복 가능성")} {dup}{T("건")} — {T("쓰지 않는 계정은 「⋯ → 비활성화」로 정리")}</span>}</div>
+          {table(items)}
+        </div>;
+      })}
+      {!on.length && <div className="placeholder">{qq ? T("검색 결과가 없어요. 검색어를 바꿔 보세요.") : T("등록된 계정이 없어요.")}</div>}
+      {off.length > 0 && <div style={{ marginTop: 8 }}>
+        <button className="btn" onClick={() => setShowOff((v) => !v)}>{showOff ? "▾" : "▸"} {T("비활성 계정")} ({off.length})</button>
+        {showOff && <div style={{ marginTop: 10 }}>
+          <div className="note" style={{ marginBottom: 8 }}>{T("로그인할 수 없는 계정입니다. 과거 기록은 그대로 남아 있고, 「⋯ → 다시 활성화」로 되돌릴 수 있어요.")}</div>
+          {master && sel.size > 0 && <button className="btn" style={{ color: "var(--critical)", borderColor: "var(--critical)", marginBottom: 8 }} disabled={busy} onClick={bulkDelete}>{T("선택 삭제")} ({sel.size})</button>}
+          {table(off, true)}
+        </div>}
+      </div>}
+    </>}
     {invite && <InviteModal creators={creators} brands={brands} canMakeAdmin={master} onClose={() => setInvite(false)} onSaved={() => { setInvite(false); load(); }} />}
     {bulk && <BulkAccountModal creators={creators} brands={brands} canMakeAdmin={master} onClose={() => setBulk(false)} onSaved={load} />}
     {pwTarget && <PasswordModal account={pwTarget} onClose={() => setPwTarget(null)} />}
     {idTarget && <IdModal account={idTarget} onClose={() => setIdTarget(null)} onSaved={() => { setIdTarget(null); load(); }} />}
+    {offTarget && <DeactivateModal account={offTarget} onClose={() => setOffTarget(null)} onDone={() => { setOffTarget(null); load(); }} />}
+    {brandTarget && <AccountBrandsModal account={brandTarget} brands={allBrands} onClose={() => setBrandTarget(null)} onDone={() => { setBrandTarget(null); load(); }} />}
   </>);
+}
+
+function DeactivateModal({ account: a, onClose, onDone }: { account: AccountRow; onClose: () => void; onDone: () => void }) {
+  const [dormant, setDormant] = useState(true); // 크리에이터: 연결된 CC 휴면 처리 (기본 체크)
+  const [busy, setBusy] = useState(false); const [err, setErr] = useState("");
+  async function run() {
+    setBusy(true); setErr("");
+    const { ok, j } = await adminFetch("/api/account/status", { id: a.id, active: false, dormantCreator: a.role === "creator" && !!a.creatorName && dormant });
+    setBusy(false);
+    if (!ok) { setErr(String(j.error ?? T("처리 실패"))); return; }
+    onDone();
+  }
+  return (
+    <Modal title={`${T("비활성화")}: ${accName(a)}`} onClose={onClose} width={440}
+      footer={<><button className="btn" onClick={onClose}>{T("취소")}</button><button className="btn" style={{ background: "var(--critical)", color: "#fff", borderColor: "var(--critical)" }} disabled={busy} onClick={run}>{busy ? "…" : T("비활성화")}</button></>}>
+      <div style={{ fontSize: 14, lineHeight: 1.7, marginBottom: 12 }}>{T("로그인할 수 없게 됩니다. 과거 기록은 남습니다. 언제든 되돌릴 수 있습니다.")}</div>
+      <div className="note" style={{ marginBottom: 12 }}>{T("로그인 ID")}: {displayId(a.email)}</div>
+      {a.role === "creator" && a.creatorName && <label style={{ display: "flex", gap: 8, alignItems: "center", fontSize: 13.5 }}>
+        <input type="checkbox" checked={dormant} onChange={(e) => setDormant(e.target.checked)} />
+        {T("연결된 CC도 휴면 처리")} ({a.creatorCode ? a.creatorCode + " " : ""}{a.creatorName})
+      </label>}
+      {err && <div style={{ color: "var(--critical)", fontSize: 12, marginTop: 10 }}>{err}</div>}
+    </Modal>
+  );
+}
+
+function AccountBrandsModal({ account: a, brands, onClose, onDone }: { account: AccountRow; brands: { id: string; name: string; code?: string | null }[]; onClose: () => void; onDone: () => void }) {
+  const [sel, setSel] = useState<Set<string>>(new Set(a.brandIds ?? []));
+  const [busy, setBusy] = useState(false); const [err, setErr] = useState("");
+  const sorted = [...brands].sort((x, y) => x.name.localeCompare(y.name));
+  async function save() {
+    if (!sel.size) { setErr(T("브랜드를 1개 이상 선택해주세요")); return; }
+    setBusy(true); setErr("");
+    const { ok, j } = await adminFetch("/api/account/brands", { id: a.id, brandIds: [...sel] });
+    setBusy(false);
+    if (!ok) { setErr(String(j.error ?? T("저장 실패"))); return; }
+    onDone();
+  }
+  return (
+    <Modal title={`${T("볼 수 있는 브랜드")}: ${displayId(a.email)}`} onClose={onClose} width={460}
+      footer={<><button className="btn" onClick={onClose}>{T("취소")}</button><button className="btn acc" disabled={busy || !supabaseConfigured()} onClick={save}>{busy ? "…" : T("저장")}</button></>}>
+      <div className="note" style={{ marginBottom: 10 }}>{T("2개 이상 선택하면, 이 계정은 화면 위에서 「전체 브랜드」와 각 브랜드를 전환해 볼 수 있어요.")}</div>
+      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "6px 12px", maxHeight: 320, overflow: "auto" }}>
+        {sorted.map((b) => <label key={b.id} style={{ display: "flex", gap: 8, alignItems: "center", fontSize: 13.5, minHeight: 32 }}>
+          <input type="checkbox" checked={sel.has(b.id)} onChange={() => setSel((s) => { const n = new Set(s); if (n.has(b.id)) n.delete(b.id); else n.add(b.id); return n; })} />
+          {b.code ? <span style={{ color: "var(--faint)", fontSize: 11.5 }}>{b.code}</span> : null}{b.name}
+        </label>)}
+      </div>
+      {err && <div style={{ color: "var(--critical)", fontSize: 12, marginTop: 10 }}>{err}</div>}
+    </Modal>
+  );
 }
 
 function IdModal({ account, onClose, onSaved }: { account: AccountRow; onClose: () => void; onSaved: () => void }) {
@@ -3200,21 +3336,29 @@ function DealEditModal({ deal, deals, contents, creators, onClose, onSaved, defa
 }
 
 /* ── BRAND ─────────────────────────────── */
-export function BrandView({ pane, d, scope, month = defaultMonth() }: { pane: string; d: Bundle; scope: string; month?: string }) {
+// 여러 브랜드를 보는 브랜드 계정의 「全ブランド」 선택 값
+export const BRAND_ALL = "__all__";
+export function BrandView({ pane, d, scope, scopes, month = defaultMonth() }: { pane: string; d: Bundle; scope: string; scopes?: string[]; month?: string }) {
   registerCreatorCodes(d.creators);
-  const rows = d.contents.filter((c) => c.brandId === scope && c.status === "uploaded" && c.views > 0);
+  // 「全ブランド」 = 이 계정이 볼 수 있는 브랜드 전체를 합쳐서 표시. 그 외에는 선택한 브랜드 1개만.
+  const all = scope === BRAND_ALL;
+  const names = all ? (scopes ?? []) : [scope];
+  const inB = (n?: string | null) => !!n && names.includes(n);
+  // 합쳐 보기용: 볼 수 있는 브랜드의 데이터만 남긴 묶음 (DB 권한(RLS)으로도 이미 걸러져 있지만 화면에서도 한 번 더)
+  const dB: Bundle = all ? { ...d, brands: d.brands.filter((b) => inB(b.name)), contents: d.contents.filter((c) => inB(c.brandId)), assignments: d.assignments.filter((a) => inB(a.brandId)), contracts: d.contracts.filter((x) => inB(x.brandId)), deals: [] } : d;
+  const rows = d.contents.filter((c) => inB(c.brandId) && c.status === "uploaded" && c.views > 0);
   if (pane === "b-dash") {
     const tv = rows.reduce((s, c) => s + c.views, 0), tr = rows.reduce((s, c) => s + c.reach, 0), ts = rows.reduce((s, c) => s + c.saves, 0);
     const engAvg = rows.length ? (rows.reduce((s, c) => s + parseFloat(engRate(c)), 0) / rows.length).toFixed(1) : "0";
-    const upcoming = d.contents.filter((c) => c.brandId === scope && c.status === "planned" && contentMonth(c) === month)
+    const upcoming = d.contents.filter((c) => inB(c.brandId) && c.status === "planned" && contentMonth(c) === month)
       .sort((a, b) => (a.sched.upload ?? "9999").localeCompare(b.sched.upload ?? "9999"));
     // 계약 진척 (배정 대비 완료)
-    const bAsg = d.assignments.filter((a) => a.brandId === scope && a.yearMonth === month);
+    const bAsg = d.assignments.filter((a) => inB(a.brandId) && a.yearMonth === month);
     const bQ = bAsg.reduce((s, a) => s + a.quota, 0);
-    const bDone = bAsg.reduce((s, a) => s + d.contents.filter((c) => c.brandId === scope && c.creatorName === a.creatorId && c.status === "uploaded" && monthOf(c) === month).length, 0);
+    const bDone = bAsg.reduce((s, a) => s + d.contents.filter((c) => c.brandId === a.brandId && c.creatorName === a.creatorId && c.status === "uploaded" && monthOf(c) === month).length, 0);
     const byCr: Record<string, number> = {};
     rows.forEach((c) => { byCr[c.creatorName] = (byCr[c.creatorName] ?? 0) + c.views; });
-    const sched = d.contents.filter((c) => c.brandId === scope && c.status !== "canceled" && contentMonth(c) === month).sort((a, b) => (a.sched.upload ?? "9999").localeCompare(b.sched.upload ?? "9999"));
+    const sched = d.contents.filter((c) => inB(c.brandId) && c.status !== "canceled" && contentMonth(c) === month).sort((a, b) => (a.sched.upload ?? "9999").localeCompare(b.sched.upload ?? "9999"));
     return (<>
       <div className="banner">{T("✦ 자동 수집 기준 · 확정 성과는 게시 후 D+7 스냅샷입니다. 실시간 값과 다를 수 있어요.")}</div>
       <div className="grid-kpi">
@@ -3255,11 +3399,11 @@ export function BrandView({ pane, d, scope, month = defaultMonth() }: { pane: st
       <ScheduleRows items={sched} />
     </>);
   }
-  if (pane === "b-creators" || pane === "b-roster") return <BrandCreators d={d} scope={scope} rows={rows} />;
+  if (pane === "b-creators" || pane === "b-roster") return <BrandCreators d={d} names={names} rows={rows} />;
   if (pane === "b-archive") return <RemoteContentArchive />;
-  if (pane === "b-secondary") return <SecondaryView mode="brand" d={d} scope={scope} />;
-  if (pane === "b-schedule" || pane === "b-assign") return <ScheduleEditor d={d} brandName={scope} readonly month={month} />;
-  if (pane === "b-orient") return <OrientSheets d={d} mode="brand" scope={scope} month={month} />;
+  if (pane === "b-secondary") return <SecondaryView mode="brand" d={dB} scope={all ? "" : scope} />;
+  if (pane === "b-schedule" || pane === "b-assign") return <ScheduleEditor d={dB} brandName={all ? undefined : scope} readonly month={month} />;
+  if (pane === "b-orient") return <OrientSheets d={dB} mode="brand" scope={all ? undefined : scope} scopes={names} month={month} />;
   return <Placeholder name={pane} />;
 }
 
@@ -3373,19 +3517,22 @@ function ClientEditModal({ client, onClose, onSaved }: { client: Client | null; 
 }
 
 /* 오리엔시트(브리프) — 브랜드 업로드 · 관리자/크리에이터 열람 (공용) */
-function OrientSheets({ d, mode, scope, month }: { d: Bundle; mode: "admin" | "brand" | "creator"; scope?: string; month: string }) {
+function OrientSheets({ d, mode, scope, scopes, month }: { d: Bundle; mode: "admin" | "brand" | "creator"; scope?: string; scopes?: string[]; month: string }) {
+  // 브랜드 모드: scope(브랜드 1개) 또는 scopes(「全ブランド」 = 볼 수 있는 브랜드 전체)
+  const brandNames = scope ? [scope] : (scopes ?? []);
+  const pickBrand = mode === "brand" && !scope && brandNames.length > 1; // 여러 브랜드 → 업로드할 브랜드 선택
   const [rows, setRows] = useState<OrientSheet[] | null>(null);
   const [fMonth, setFMonth] = useState(month);
   const [fBrand, setFBrand] = useState("");
   const [busy, setBusy] = useState(false);
-  const [form, setForm] = useState({ brand: scope ?? d.brands[0]?.name ?? "", ym: month, title: "", desc: "" });
+  const [form, setForm] = useState({ brand: scope ?? brandNames[0] ?? d.brands[0]?.name ?? "", ym: month, title: "", desc: "" });
   const [file, setFile] = useState<File | null>(null);
   const canUpload = mode === "admin" || mode === "brand";
   const load = useCallback(() => { getOrientSheets().then(setRows).catch(() => setRows([])); }, []);
   useEffect(() => { load(); }, [load]);
 
   const list = (rows ?? []).filter((r) =>
-    (mode !== "brand" || r.brandName === scope)
+    (mode !== "brand" || brandNames.includes(r.brandName))
     && (!fMonth || r.yearMonth === fMonth)
     && (!fBrand || r.brandName === fBrand));
 
@@ -3395,7 +3542,7 @@ function OrientSheets({ d, mode, scope, month }: { d: Bundle; mode: "admin" | "b
     try {
       let url = "", fname = "";
       if (file) { url = await uploadAttachment(file, "orient"); fname = file.name; }
-      await addOrientSheet(mode === "brand" ? (scope ?? form.brand) : form.brand, form.ym, form.title.trim(), form.desc.trim(), url, fname, d.brands);
+      await addOrientSheet(mode === "brand" ? (scope ?? (brandNames.includes(form.brand) ? form.brand : brandNames[0])) : form.brand, form.ym, form.title.trim(), form.desc.trim(), url, fname, d.brands);
       setForm((f) => ({ ...f, title: "", desc: "" })); setFile(null); load();
     } catch (e) { alert(T("업로드 실패: ") + (e as Error).message); }
     setBusy(false);
@@ -3409,6 +3556,7 @@ function OrientSheets({ d, mode, scope, month }: { d: Bundle; mode: "admin" | "b
       {mode === "admin" && <div style={{ fontSize: 12, color: "var(--faint)", marginBottom: 10 }}>{T("브랜드에게 받은 파일을 관리자가 대신 업로드할 수 있어요. 브랜드를 선택하세요.")}</div>}
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 8 }}>
         {mode === "admin" && <select style={stIn} value={form.brand} onChange={(e) => setForm((f) => ({ ...f, brand: e.target.value }))}>{d.brands.map((b) => <option key={b.id} value={b.name}>{b.name}</option>)}</select>}
+        {pickBrand && <select style={stIn} value={form.brand} onChange={(e) => setForm((f) => ({ ...f, brand: e.target.value }))} aria-label={T("브랜드")}>{brandNames.map((n) => <option key={n} value={n}>{n}</option>)}</select>}
         <select style={stIn} value={form.ym} onChange={(e) => setForm((f) => ({ ...f, ym: e.target.value }))}>{ASSIGN_MONTHS.map((m) => <option key={m} value={m}>{m.slice(0, 4)}. {+m.slice(5)}{T("월")}</option>)}</select>
         <input style={{ ...stIn, flex: 1, minWidth: 200 }} placeholder={T("제목 (예: 9월 신제품 릴스 오리엔)")} value={form.title} onChange={(e) => setForm((f) => ({ ...f, title: e.target.value }))} />
       </div>
@@ -3453,12 +3601,19 @@ function SecondaryView({ mode, d, scope }: { mode: "admin" | "brand" | "creator"
   const [rows, setRows] = useState<SecondaryReq[]>([]);
   const [newReq, setNewReq] = useState(false);
   const [busy, setBusy] = useState("");
-  const load = useCallback(() => { getSecondaryRequests().then(setRows).catch(() => setRows([])); }, []);
+  // 브랜드 화면: 선택한 브랜드(또는 볼 수 있는 브랜드 전체)의 신청만
+  const brandKey = mode === "brand" ? (scope || d.brands.map((b) => b.name).join("|")) : "";
+  const load = useCallback(() => {
+    getSecondaryRequests().then((rs) => setRows(mode !== "brand" ? rs : rs.filter((r) => brandKey.split("|").includes(r.brandName)))).catch(() => setRows([]));
+  }, [mode, brandKey]);
   useEffect(() => { load(); }, [load]);
   const STEP_LABELS = [T("요청"), T("81degree 검토"), T("크리에이터 동의"), T("승인")];
   async function act(id: string, fn: () => Promise<void>) { setBusy(id); try { await fn(); load(); } catch (e) { alert(T("처리 실패: ") + (e as Error).message); } setBusy(""); }
   return (<>
-    {(mode === "brand" || mode === "admin") && <div className="sec-h" style={{ marginTop: 0 }}><h2>{T("2차 활용 신청")}</h2><button className="btn acc" onClick={() => setNewReq(true)}>+ {T("2차 활용 신청")}</button></div>}
+    {(mode === "brand" || mode === "admin") && <div className="sec-h" style={{ marginTop: 0 }}><h2>{T("2차 활용 신청")}</h2>
+      {mode === "brand" && !scope
+        ? <span className="hint">{T("신청하려면 화면 위에서 브랜드를 하나 선택하세요")}</span>
+        : <button className="btn acc" onClick={() => setNewReq(true)}>+ {T("2차 활용 신청")}</button>}</div>}
     {!rows.length ? <div className="placeholder">{mode === "brand" ? T("신청한 2차 활용이 없어요. 콘텐츠를 선택해 신청하세요.") : T("2차 활용 신청 내역이 없어요.")}</div> :
       <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
         {rows.map((r) => {
@@ -3638,7 +3793,7 @@ function CreatorDirectory({ creators, allContents }: { creators: Creator[]; allC
 
 // 브랜드: 콘텐츠 배정 및 관리 (월별/크리에이터별 · 배정·진행·업로드·인게이지먼트)
 // 브랜드: 크리에이터 (성과 표 ↔ 프로필 카드 토글) — 기존 2탭 통합
-function BrandCreators({ d, scope, rows }: { d: Bundle; scope: string; rows: Content[] }) {
+function BrandCreators({ d, names, rows }: { d: Bundle; names: string[]; rows: Content[] }) {
   const [view, setView] = useState<"table" | "card">("table");
   return (<>
     <div className="filterbar">
@@ -3648,7 +3803,7 @@ function BrandCreators({ d, scope, rows }: { d: Bundle; scope: string; rows: Con
       </div>
     </div>
     {view === "table"
-      ? <BrandCreatorTable rows={rows} allContents={d.contents.filter((c) => c.brandId === scope)} />
+      ? <BrandCreatorTable rows={rows} allContents={d.contents.filter((c) => !!c.brandId && names.includes(c.brandId))} />
       : <CreatorDirectory creators={d.creators.filter((c) => c.status === "active")} allContents={d.contents} />}
   </>);
 }

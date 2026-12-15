@@ -1,6 +1,7 @@
 import type { NextRequest } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { getAdminClient } from "@/lib/supabase/admin";
+import { isDisabledUser } from "@/lib/auth/active";
 
 // API 요청의 로그인 사용자 확인 (Authorization: Bearer <Supabase access token>)
 // 반환: 사용자 id · 역할 · (크리에이터면) 본인 creator_id
@@ -14,6 +15,8 @@ export async function getCaller(req: NextRequest): Promise<Caller | null> {
   if (!url || !anonKey) return null;
   const { data: { user } } = await createClient(url, anonKey).auth.getUser(token);
   if (!user) return null;
+
+  if (await isDisabledUser(user.id)) return null;
   const admin = getAdminClient();
   const { data: prof } = await admin.from("profiles").select("role").eq("id", user.id).maybeSingle();
   const role = (prof?.role as string) ?? "creator";

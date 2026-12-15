@@ -23,6 +23,7 @@ export default function Page() {
         unsub = onAuthChange(async () => {
           const ns = await currentSupabaseSession();
           if (ns) { setSession(ns); setViaSupabase(true); }
+          else setSession(null); // 로그아웃·비활성화 → 로그인 화면으로
         });
         setReady(true);
         return; // Supabase 설정 시 localStorage 데모 세션은 사용하지 않음

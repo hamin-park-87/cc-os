@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { getAdminClient } from "@/lib/supabase/admin";
+import { isDisabledUser, DISABLED_MSG } from "@/lib/auth/active";
 
 // 크리에이터가 본인 프로필(허용 필드)을 직접 수정. 회사 통제 항목(보수·수량·단가·상태·번호)은 제외.
 const ALLOWED = new Set([
@@ -20,6 +21,8 @@ export async function POST(req: NextRequest) {
   const anon = createClient(url, anonKey);
   const { data: { user } } = await anon.auth.getUser(token);
   if (!user) return NextResponse.json({ error: "인증 실패" }, { status: 401 });
+
+  if (await isDisabledUser(user.id)) return NextResponse.json({ error: DISABLED_MSG }, { status: 403 });
 
   const admin = getAdminClient();
   const { data: creator } = await admin.from("creators").select("id").eq("user_id", user.id).maybeSingle();
