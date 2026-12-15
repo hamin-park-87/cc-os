@@ -625,3 +625,93 @@
 
   /* 휴대폰 폭에서 숨기는 표 칸 (계정·권한 등) */
   @media (max-width:860px){ .m-hide{display:none} }
+
+  /* CC 평가 스코어카드 (작업 C) */
+  .sc-top{display:flex; justify-content:space-between; align-items:flex-start; gap:12px; flex-wrap:wrap; margin-bottom:14px}
+  .sc-asof{font-size:13px; color:var(--muted)}
+  .sc-asof b{color:var(--ink)}
+  .sc-period{display:flex; align-items:center; gap:8px; flex-wrap:wrap; font-size:13px; color:var(--muted); margin-top:6px}
+  .sc-period select{font:inherit; font-weight:600; padding:5px 8px; border-radius:8px; border:1px solid var(--border-strong); background:var(--surface); color:var(--ink)}
+  .sc-chk{display:inline-flex; align-items:center; gap:6px; font-size:13px; color:var(--muted); cursor:pointer}
+  .sc-warn{font-size:12.5px; padding:8px 12px; border-radius:9px; background:var(--warning-weak); color:var(--warning); max-width:460px}
+  .sc-sums{display:grid; grid-template-columns:repeat(3,1fr); gap:12px; margin-bottom:12px}
+  .sc-sum{display:flex; flex-direction:column; align-items:flex-start; gap:2px; padding:14px 16px; border-radius:var(--r); border:1px solid var(--border); background:var(--surface); box-shadow:var(--shadow); cursor:pointer; font:inherit; text-align:left; color:var(--ink)}
+  .sc-sum:hover{border-color:var(--accent)}
+  .sc-sum.on{border-color:var(--accent); background:var(--accent-weak)}
+  .sc-sum-l{font-size:13px; font-weight:700; color:var(--muted)}
+  .sc-sum-n{font-size:30px; font-weight:800; line-height:1.15}
+  .sc-sum-n small{font-size:14px; font-weight:600; margin-left:3px; color:var(--muted)}
+  .sc-sum-h{font-size:12px; color:var(--faint)}
+  .sc-helpline,.sc-filterline{display:flex; align-items:center; gap:10px; flex-wrap:wrap; font-size:13px; padding:9px 12px; border-radius:9px; background:var(--surface-2); margin-bottom:10px}
+  .sc-helpline .btn,.sc-filterline .btn{margin-left:auto}
+  .sc-help{display:inline-grid; place-items:center; width:17px; height:17px; margin-left:4px; border-radius:50%; border:1px solid var(--border-strong); background:var(--surface); color:var(--muted); font-size:10.5px; font-weight:700; cursor:pointer; vertical-align:1px; padding:0}
+  .sc-help[aria-expanded="true"]{background:var(--accent); color:#fff; border-color:var(--accent)}
+  .sc-table th{white-space:nowrap}
+  .sc-table td{vertical-align:middle}
+  .sc-table tr.sc-off td{background:var(--surface-2)}
+  .sc-name{display:inline-flex; align-items:center; gap:6px; background:none; border:0; padding:0; font:inherit; color:var(--ink); cursor:pointer; text-align:left}
+  .sc-name:hover b{text-decoration:underline}
+  .sc-code{font-family:var(--mono); font-size:11.5px; color:var(--faint); font-weight:600}
+  .sc-gate-dot{display:inline-block; width:9px; height:9px; border-radius:50%; background:var(--critical); flex:none}
+  .sc-tier{font-size:10px; font-weight:800; letter-spacing:.04em; padding:2px 6px; border-radius:5px; background:var(--surface-3); color:var(--muted)}
+  .sc-tier.t-rookie{background:#E0F2FE; color:#0369A1}
+  .sc-tier.t-growth{background:var(--success-weak); color:var(--success)}
+  .sc-tier.t-core{background:#EDE9FE; color:#6D28D9}
+  .sc-num{font:inherit; font-weight:700; border:0; border-radius:7px; padding:4px 8px; cursor:pointer; white-space:nowrap}
+  .sc-link{font:inherit; background:none; border:0; padding:0; color:var(--ink); cursor:pointer; text-decoration:underline dotted; text-underline-offset:3px; text-align:left}
+  .sc-sub{display:block; font-size:11px; color:var(--faint); font-weight:500; text-decoration:none}
+  .sc-why{font-size:12px; color:var(--muted); white-space:normal; line-height:1.45}
+  .sc-dash{color:var(--faint)}
+  .sc-notes{display:inline-flex; flex-wrap:wrap; gap:4px; max-width:200px}
+  .sc-notes .chip{font-size:11px}
+  .sc-foot{font-size:12px; color:var(--faint); margin-top:10px}
+  .sc-cards{display:flex; flex-direction:column; gap:10px}
+  .sc-card{background:var(--surface); border:1px solid var(--border); border-radius:var(--r); padding:12px; box-shadow:var(--shadow)}
+  .sc-card-h{font-size:15px; margin-bottom:8px}
+  .sc-card-g{display:grid; grid-template-columns:1fr 1fr; gap:10px}
+  .sc-card-g > div{display:flex; flex-direction:column; gap:3px; font-size:14px; min-width:0}
+  .sc-card-g > div > span:first-child{font-size:12px; color:var(--muted); font-weight:600}
+  .sc-d-head{display:flex; flex-wrap:wrap; gap:6px 16px; align-items:center; font-size:13px; color:var(--muted)}
+  .sc-d-head b{color:var(--ink)}
+  .sc-d-grid{display:grid; grid-template-columns:repeat(auto-fit,minmax(200px,1fr)); gap:8px; margin-top:12px}
+  .sc-d-grid > div{display:flex; flex-direction:column; gap:2px; padding:9px 11px; border-radius:9px; background:var(--surface-2); font-size:13px}
+  .sc-d-grid span{font-size:11.5px; color:var(--muted); font-weight:600}
+  .sc-chips{display:flex; flex-wrap:wrap; gap:6px}
+  .sc-chip{font:inherit; font-size:13px; padding:7px 12px; border-radius:999px; border:1px solid var(--border-strong); background:var(--surface); color:var(--ink); cursor:pointer; min-height:36px}
+  .sc-chip.on{background:var(--critical); border-color:var(--critical); color:#fff; font-weight:700}
+  .sc-in{font:inherit; font-size:13.5px; padding:8px 10px; border-radius:9px; border:1px solid var(--border-strong); background:var(--surface); color:var(--ink); width:auto}
+  textarea.sc-in{width:100%; resize:vertical}
+  .sc-in::placeholder{color:var(--faint); opacity:.75}
+  .sc-gate-row{font-size:13px; padding:6px 0; border-bottom:1px solid var(--border); display:flex; align-items:center; gap:6px; flex-wrap:wrap}
+  .sc-posts{display:flex; flex-direction:column; gap:6px}
+  .sc-post{display:flex; align-items:center; gap:10px; padding:6px; border-radius:9px; border:1px solid var(--border); text-decoration:none; color:var(--ink)}
+  .sc-post:hover{background:var(--surface-2)}
+  .sc-post img,.sc-thumb-empty{width:48px; height:64px; object-fit:cover; border-radius:6px; background:var(--surface-3); flex:none; display:grid; place-items:center; color:var(--faint)}
+  .sc-post-b{display:flex; flex-direction:column; gap:2px; flex:1; min-width:0; font-size:13px}
+  .sc-post-b b{overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+  .sc-post-b small{color:var(--muted); font-size:12px}
+  .sc-post-go{font-size:12px; color:var(--accent-ink); white-space:nowrap}
+  .sc-rv{margin-bottom:12px}
+  .sc-rv-h{display:flex; align-items:center; justify-content:space-between; gap:10px; margin-bottom:6px; font-size:14px}
+  .sc-rv-btns{display:inline-flex; gap:5px}
+  .sc-rv-btns button{width:40px; height:40px; border-radius:9px; border:1px solid var(--border-strong); background:var(--surface); color:var(--ink); font:inherit; font-weight:700; font-size:15px; cursor:pointer}
+  .sc-rv-btns button.on{background:var(--accent); border-color:var(--accent); color:#fff}
+  .sc-save{margin-right:auto; font-size:12.5px; color:var(--muted); align-self:center}
+  .sc-sheet{background:#fff; color:#111; padding:22px 26px; border:1px solid var(--border); border-radius:10px; font-size:13px}
+  .sc-sheet-h{display:flex; justify-content:space-between; align-items:flex-start; border-bottom:2px solid #111; padding-bottom:8px; margin-bottom:6px}
+  .sc-sheet-t{font-size:20px; font-weight:800}
+  .sc-sheet-s{font-size:12px; color:#555}
+  .sc-sheet-sec{font-weight:800; font-size:13px; margin:12px 0 4px; padding-bottom:3px; border-bottom:1px solid #ddd}
+  .sc-sheet-row{display:flex; justify-content:space-between; gap:12px; padding:3px 0; flex-wrap:wrap}
+  .sc-sheet-row span{color:#444}
+  .sc-sheet-note{font-size:12px; color:#555; padding:2px 0; width:100%}
+  .sc-sheet-months{display:flex; flex-wrap:wrap; gap:6px; margin:4px 0}
+  .sc-sheet-months span{display:flex; flex-direction:column; align-items:center; border:1px solid #ddd; border-radius:6px; padding:3px 7px; font-size:12px}
+  .sc-sheet-memo{margin-top:14px; border:1px dashed #bbb; border-radius:8px; min-height:90px; padding:6px 8px; font-size:12px; color:#888}
+  @media (max-width:860px){
+    .sc-sums{grid-template-columns:1fr 1fr 1fr; gap:8px}
+    .sc-sum{padding:10px}
+    .sc-sum-n{font-size:24px}
+    .sc-sum-l{font-size:12px}
+    .sc-sum-h{display:none}
+  }
