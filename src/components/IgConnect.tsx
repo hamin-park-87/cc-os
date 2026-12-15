@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useState } from "react";
-import type { Creator, IgStatus } from "@/lib/types";
+import type { Content, Creator, IgStatus } from "@/lib/types";
 import { getSupabase, supabaseConfigured } from "@/lib/supabase/client";
 import { T } from "@/lib/i18n";
 import { Modal } from "./Modal";
@@ -168,5 +168,68 @@ export function IgLinkHandler({ role, myCreatorId, ready }: { role: string; myCr
       </button>
       {err && <div style={{ fontSize: 12.5, color: "var(--critical)", marginTop: 8 }}>{err}</div>}
     </Modal>
+  );
+}
+
+// ── 스크린샷 요청 카드 (연결 안 된 CC의 전략 PR 게시물 D+7, 게시물당 1회) ──
+// 업로드하거나 「スキップ」하면 닫힘. 게시 후 21일째가 지나면 자동으로 안 보임.
+type ShotReq = { content_id: string; due_until: string };
+export function InsightShotRequests({ contents }: { contents: Content[] }) {
+  const [reqs, setReqs] = useState<ShotReq[]>([]);
+  const [busy, setBusy] = useState("");
+  const [msg, setMsg] = useState("");
+  useEffect(() => {
+    if (!supabaseConfigured()) return;
+    const today = new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10);
+    getSupabase().from("content_insight_requests").select("content_id, due_until")
+      .eq("status", "requested").gte("due_until", today)
+      .then(({ data, error }) => { if (!error) setReqs((data ?? []) as ShotReq[]); });
+  }, []);
+  const byId = new Map(contents.map((c) => [c.id, c]));
+  const list = reqs.filter((r) => byId.has(r.content_id));
+  if (!list.length && !msg) return null;
+  async function send(contentId: string, file?: File) {
+    setBusy(contentId); setMsg("");
+    try {
+      const { data: { session } } = await getSupabase().auth.getSession();
+      if (!session) throw new Error(T("로그인이 필요합니다"));
+      let res: Response;
+      if (file) {
+        const fd = new FormData(); fd.append("contentId", contentId); fd.append("file", file);
+        res = await fetch("/api/ig/insight-shot", { method: "POST", headers: { Authorization: `Bearer ${session.access_token}` }, body: fd });
+      } else {
+        res = await fetch("/api/ig/insight-shot", { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${session.access_token}` }, body: JSON.stringify({ contentId, action: "skip" }) });
+      }
+      const j = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(j.error === "too_large" ? T("이미지가 너무 큽니다 (10MB까지)") : j.error === "image_only" ? T("이미지 파일만 올릴 수 있습니다") : (j.error || String(res.status)));
+      setReqs((rs) => rs.filter((r) => r.content_id !== contentId));
+      if (file) setMsg(T("보내 주셔서 감사합니다"));
+    } catch (e) { setMsg((e as Error).message); }
+    setBusy("");
+  }
+  return (
+    <div className="card pad" style={{ marginBottom: 18, borderLeft: "3px solid var(--warning)" }}>
+      {msg && <div style={{ fontSize: 13, fontWeight: 600, marginBottom: list.length ? 10 : 0 }}>{msg}</div>}
+      {list.map((r) => {
+        const c = byId.get(r.content_id)!;
+        return (
+          <div key={r.content_id} style={{ display: "flex", gap: 12, alignItems: "flex-start", padding: "6px 0" }}>
+            {c.thumbnailUrl ? <img src={c.thumbnailUrl} alt="" style={{ width: 52, height: 70, objectFit: "cover", borderRadius: 8, flexShrink: 0 }} /> : null}
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <div style={{ fontWeight: 700, fontSize: 13.5, marginBottom: 4, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{c.brandName ? `${c.brandName} · ` : ""}{c.product}</div>
+              <div style={{ fontSize: 12.5, color: "var(--muted)", marginBottom: 10 }}>{T("이 게시물의 인사이트 화면 스크린샷을 1장 올려 주세요")}</div>
+              <div style={{ display: "flex", gap: 8 }}>
+                <label className="btn acc" style={{ flex: 1, textAlign: "center", padding: "11px 12px", fontSize: 14, fontWeight: 700, cursor: "pointer", opacity: busy ? 0.6 : 1 }}>
+                  {busy === r.content_id ? T("보내는 중…") : T("스크린샷 올리기")}
+                  <input type="file" accept="image/*" style={{ display: "none" }} disabled={!!busy}
+                    onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) send(r.content_id, f); }} />
+                </label>
+                <button className="btn" style={{ padding: "11px 14px", fontSize: 13 }} disabled={!!busy} onClick={() => send(r.content_id)}>{T("건너뛰기")}</button>
+              </div>
+            </div>
+          </div>
+        );
+      })}
+    </div>
   );
 }

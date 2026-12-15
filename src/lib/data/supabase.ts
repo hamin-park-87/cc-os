@@ -54,7 +54,7 @@ const mapContent = (r: Row, bName: Map<string, string>, cName: Map<string, strin
   yearMonth: r.year_month ?? null, sampleReceived: r.sample_received ?? false, sampleStatus: r.sample_status ?? (r.sample_received ? "received" : null), sampleCourier: r.sample_courier ?? null, sampleTracking: r.sample_tracking ?? null,
   plannedDate: r.planned_date, publishedAt: r.published_at ? String(r.published_at).slice(0, 10) : null,
   status: r.status, matchSource: r.match_source, sched: r.sched ?? {}, videoStatus: r.video_status, archivedVideoUrl: r.archived_video_url,
-  views: m.views ?? 0, reach: m.reach ?? 0, likes: m.likes ?? 0, comments: m.comments ?? 0, saves: m.saved ?? 0, shares: m.shares ?? 0, watch: m.avg_watch_time,
+  views: m.views ?? 0, reach: m.reach ?? 0, likes: m.likes ?? 0, comments: m.comments ?? 0, saves: m.saved ?? 0, shares: m.shares ?? 0, watch: m.avg_watch_time, manualMetrics: m.source === "manual",
 });
 const mapDeal = (r: Row, cName: Map<string, string>): Deal => ({
   id: r.id, code: r.code, title: r.title, client: r.client, creatorName: cName.get(r.creator_id) ?? "",
@@ -78,10 +78,26 @@ const mapAssignment = (r: Row, cName: Map<string, string>, bName: Map<string, st
   id: r.id, brandId: bName.get(r.brand_id) ?? r.brand_id, creatorId: cName.get(r.creator_id) ?? r.creator_id, yearMonth: r.year_month, quota: r.quota,
 });
 // 콘텐츠별 최신 스냅샷 맵
+// 게시물별 최신 지표 — 항목마다 "값이 있는 가장 최근 행"을 사용.
+// (회사 계정 공개 데이터 행은 좋아요·댓글·조회만 있어서, 그 행이 최신이어도 도달·저장이 비어 보이지 않게)
+const METRIC_KEYS = ["views", "reach", "likes", "comments", "saved", "shares", "avg_watch_time"];
 function latestByContent(metrics: Row[]): Map<string, Row> {
+  const sorted = [...metrics].sort((a, b) => (a.captured_at < b.captured_at ? -1 : a.captured_at > b.captured_at ? 1 : 0));
   const latest = new Map<string, Row>();
-  for (const m of metrics) { const cur = latest.get(m.content_id); if (!cur || m.captured_at > cur.captured_at) latest.set(m.content_id, m); }
+  for (const m of sorted) {
+    const cur = latest.get(m.content_id) ?? { content_id: m.content_id };
+    for (const k of METRIC_KEYS) if (m[k] != null) cur[k] = m[k];
+    cur.captured_at = m.captured_at;
+    if (m.reach != null) cur.source = m.source ?? null; // 도달 값의 출처로 '직접 입력' 표시
+    latest.set(m.content_id, cur);
+  }
   return latest;
+}
+// 지표 스냅샷: 출처(source) 칸이 있으면 함께 — 없으면(SQL 실행 전) 기본 칸만
+async function qSnaps(): Promise<Row[]> {
+  const sb = getSupabase();
+  const probe = await sb.from("content_metric_snapshots").select("source").limit(1);
+  return q("content_metric_snapshots", probe.error ? SNAP_COLS : `${SNAP_COLS},source`);
 }
 
 // 크리에이터 목록: creators 표(관리자=전체, 크리에이터=본인만) + creators_directory(브랜드용 공개 칸만)를 합침.
@@ -104,7 +120,7 @@ export const supabaseProvider: DataProvider = {
     return rows.map((r) => mapCreator(r, igByCreator.get(r.id)));
   },
   async contents() {
-    const [rows, brands, creators, metrics] = await Promise.all([q("contents", CONTENT_COLS), q("brands"), qCreators(), q("content_metric_snapshots", SNAP_COLS)]);
+    const [rows, brands, creators, metrics] = await Promise.all([q("contents", CONTENT_COLS), q("brands"), qCreators(), qSnaps()]);
     const bName = new Map(brands.map((b) => [b.id, b.name]));
     const cName = new Map(creators.map((c) => [c.id, c.name]));
     const latest = latestByContent(metrics);
@@ -135,7 +151,7 @@ export const supabaseProvider: DataProvider = {
   async bundle() {
     const [brandRows, creatorRows, igs, contentRows, metrics, dealRows, contractRows, assignRows] = await Promise.all([
       q("brands"), qCreators(), q("ig_accounts", IG_COLS),
-      q("contents", CONTENT_COLS), q("content_metric_snapshots", SNAP_COLS),
+      q("contents", CONTENT_COLS), qSnaps(),
       q("deals"), q("contracts"), q("assignments"),
     ]);
     const bName = new Map(brandRows.map((b) => [b.id, b.name]));

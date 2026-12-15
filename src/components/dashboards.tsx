@@ -17,7 +17,7 @@ import { isMaster, displayId } from "@/lib/roles";
 import { T, getLang } from "@/lib/i18n";
 import { BrandBillingView } from "./BrandBilling";
 import { RowMenu, type RowMenuItem } from "./RowMenu";
-import { IgCard, igBucket, startIgConnect, type IgBucket } from "./IgConnect";
+import { IgCard, InsightShotRequests, igBucket, startIgConnect, type IgBucket } from "./IgConnect";
 import { loadMyAllocations, ALLOC_LABEL, type Allocation } from "@/lib/billing";
 
 export interface Bundle {
@@ -964,20 +964,24 @@ function useDiscovery() {
 }
 
 // IG 연결 상세 (운영진 전용 API: 오류 기록·계정명 불일치 보류). 토큰은 받지 않음.
-type IgAcctDetail = { creator_id: string; status: string; expires_at?: string | null; last_synced_at?: string | null; ig_username?: string | null; fail_count?: number | null; last_error?: string | null; last_error_at?: string | null };
+type IgAcctDetail = {
+  creator_id: string; status: string; expires_at?: string | null; last_synced_at?: string | null; ig_username?: string | null;
+  fail_count?: number | null; last_error?: string | null; last_error_at?: string | null;
+  backfill_done_at?: string | null; last_periodic_at?: string | null; last_account_month?: string | null; audience_error?: string | null; audience_error_at?: string | null;
+};
 type IgPending = { creator_id: string; ig_username?: string | null; registered_handle?: string | null; created_at?: string | null };
-type IgDetail = { dbReady: boolean; byCreator: Map<string, IgAcctDetail>; pending: Map<string, IgPending> } | null;
+type IgDetail = { dbReady: boolean; collectReady: boolean; byCreator: Map<string, IgAcctDetail>; pending: Map<string, IgPending> } | null;
 function useIgDetail() {
   const [info, setInfo] = useState<IgDetail>(null);
   const load = useCallback(async () => {
-    const empty = { dbReady: false, byCreator: new Map<string, IgAcctDetail>(), pending: new Map<string, IgPending>() };
+    const empty = { dbReady: false, collectReady: false, byCreator: new Map<string, IgAcctDetail>(), pending: new Map<string, IgPending>() };
     if (!supabaseConfigured()) { setInfo(empty); return; }
     try {
       const res = await discFetch("/api/ig/status");
       const j = await res.json().catch(() => ({}));
       if (!res.ok) { setInfo(empty); return; }
       setInfo({
-        dbReady: !!j.dbReady,
+        dbReady: !!j.dbReady, collectReady: !!j.collectReady,
         byCreator: new Map((j.accounts ?? []).map((r: IgAcctDetail) => [r.creator_id, r])),
         pending: new Map((j.pending ?? []).map((r: IgPending) => [r.creator_id, r])),
       });
@@ -1055,6 +1059,46 @@ function ConnTable({ creators }: { creators: Creator[] }) {
     } catch (e) { alert(T("동기화 실패: ") + (e as Error).message); }
     setSyncing(""); setTick((t) => t + 1);
   }
+  // 연결 수집의 과거분 채우기(계약일 이후, 지표가 없는 게시물만) — CC 1명. 시간이 모자라면 최대 3번 이어서.
+  async function igBackfillOne(c: Creator): Promise<{ ok: boolean; added: number; complete: boolean; error?: string }> {
+    let added = 0;
+    for (let round = 0; round < 3; round++) {
+      const res = await discFetch("/api/ig/sync", { method: "POST", body: JSON.stringify({ creatorId: c.id, mode: "backfill" }) });
+      const j = await res.json().catch(() => ({}));
+      if (!res.ok) return { ok: false, added, complete: false, error: j.error || String(res.status) };
+      added += j.added ?? 0;
+      if (j.complete) return { ok: true, added, complete: true };
+    }
+    return { ok: true, added, complete: false };
+  }
+  const [igFill, setIgFill] = useState(""); // 진행 표시: CC id 또는 "2/5"
+  async function igBackfill(c: Creator) {
+    if (!confirm(`${c.name}: ${T("계약일 이후 게시물 중 지표가 없는 것을 채웁니다. 몇 분 걸릴 수 있어요. 진행할까요?")}`)) return;
+    setIgFill(c.id);
+    try {
+      const r = await igBackfillOne(c);
+      alert(r.ok ? `${T("과거분 채우기")} · ${T("추가")} ${r.added}${T("건")}${r.complete ? "" : ` · ${T("다시 누르면 이어서 채웁니다")}`}` : `${T("실패")}: ${r.error}`);
+    } catch (e) { alert((e as Error).message); }
+    setIgFill(""); reloadIgd();
+  }
+  async function igBackfillAll() {
+    const targets = creators.filter((c) => bucketOf(c) === "connected").sort(cmpCreatorByCode);
+    let todo = targets.filter((c) => !igd?.byCreator.get(c.id)?.backfill_done_at);
+    if (!todo.length) {
+      if (!confirm(T("연결된 CC 모두 과거분 채우기가 끝났습니다. 처음부터 다시 확인할까요?"))) return;
+      todo = targets;
+    } else if (!confirm(`${todo.length}${T("명의 과거분(계약일 이후)을 차례로 채웁니다. 몇 분 걸릴 수 있어요. 진행할까요?")}`)) return;
+    const lines: string[] = [];
+    for (let i = 0; i < todo.length; i++) {
+      setIgFill(`${i + 1}/${todo.length}`);
+      try {
+        const r = await igBackfillOne(todo[i]);
+        lines.push(`${todo[i].name}: ${r.ok ? `+${r.added}${r.complete ? "" : ` (${T("이어서 필요")})`}` : `${T("실패")} ${r.error}`}`);
+      } catch (e) { lines.push(`${todo[i].name}: ${(e as Error).message}`); }
+    }
+    setIgFill(""); reloadIgd();
+    alert(`${T("과거분 채우기")}\n${lines.join("\n")}`);
+  }
   // 과거분(2026-09-01~) 일괄 수집 — CC를 한 명씩 차례로, 사이에 간격. 토큰·호출 제한이면 멈춤(다시 누르면 남은 CC부터).
   async function runBackfill() {
     if (!disc) return;
@@ -1108,8 +1152,14 @@ function ConnTable({ creators }: { creators: Creator[] }) {
       </div>
     </div>
     {igd && !igd.dbReady && <div className="note" style={{ marginBottom: 12, fontSize: 12.5, color: "var(--warning)" }}>{T("DB 준비 필요: supabase/ig_insights_v2.sql 실행 전에는 오류 기록·계정명 불일치 확인이 표시되지 않습니다.")}</div>}
-    <div style={{ fontSize: 12, color: "var(--faint)", margin: "0 0 10px" }}>
-      {T("연결 토큰은 매일 자동으로 연장됩니다. 끊김·미연결 CC에게는 ‘연결 링크 복사’로 링크를 보내 주세요 (CC 본인 계정으로 로그인해야 진행됩니다).")}
+    {igd?.dbReady && !igd.collectReady && <div className="note" style={{ marginBottom: 12, fontSize: 12.5, color: "var(--warning)" }}>{T("DB 준비 필요: supabase/ig_insights_v3.sql 실행 전에는 D+7·D+30, 월간 계정 지표, 과거분 채우기, 스크린샷 요청이 동작하지 않습니다.")}</div>}
+    <div style={{ display: "flex", gap: 10, alignItems: "flex-start", flexWrap: "wrap", margin: "0 0 10px" }}>
+      <div style={{ fontSize: 12, color: "var(--faint)", flex: "1 1 320px" }}>
+        {T("연결 토큰은 매일 자동으로 연장됩니다. 끊김·미연결 CC에게는 ‘연결 링크 복사’로 링크를 보내 주세요 (CC 본인 계정으로 로그인해야 진행됩니다).")}
+        <br />{T("자동 수집: 1일·16일 최근 60일 게시물 · PR 게시물 D+7·D+30 · 매월 1일 지난달 계정 지표·팔로워 구성 · 과거분은 연결된 CC를 하루 1명씩 자동으로 채움")}
+      </div>
+      {igd?.collectReady && <button className="btn acc" style={{ padding: "6px 11px", fontSize: 12 }} disabled={!!igFill} onClick={igBackfillAll}>
+        {igFill && igFill.includes("/") ? `${T("채우는 중…")} ${igFill}` : T("연결된 CC 과거분 채우기 (계약일 이후)")}</button>}
     </div>
     <div className="filterbar">
       <select value={fConn} onChange={(e) => setFConn(e.target.value as typeof fConn)}>
@@ -1146,9 +1196,14 @@ function ConnTable({ creators }: { creators: Creator[] }) {
           </div></td>
           <td className="num" style={{ color: "var(--muted)" }}>{c.ig?.expiresAt ? String(c.ig.expiresAt).slice(0, 10) : "—"}</td>
           <td className="num" style={{ color: synced ? "var(--accent-ink)" : "var(--faint)" }}>{synced ? `✓ ${synced}` : "—"}</td>
-          <td style={{ fontSize: 12, maxWidth: 240, whiteSpace: "normal" }}>{err
-            ? <span title={err.detail} style={{ color: "var(--muted)" }}>{err.text}{det?.last_error_at ? <span style={{ color: "var(--faint)" }}> · {localDT(det.last_error_at)}</span> : null}</span>
-            : <span style={{ color: "var(--faint)" }}>—</span>}</td>
+          <td style={{ fontSize: 12, maxWidth: 260, whiteSpace: "normal" }}><div style={{ display: "grid", gap: 3 }}>
+            {err
+              ? <span title={err.detail} style={{ color: "var(--muted)" }}>{err.text}{det?.last_error_at ? <span style={{ color: "var(--faint)" }}> · {localDT(det.last_error_at)}</span> : null}</span>
+              : !det?.audience_error && <span style={{ color: "var(--faint)" }}>—</span>}
+            {det?.audience_error && <span title={det.audience_error} style={{ color: "var(--warning)" }}>{T("팔로워 구성 수집 실패")}: {det.audience_error.slice(0, 80)}</span>}
+            {bucketOf(c) === "connected" && igd?.collectReady && <span style={{ color: "var(--faint)" }}>
+              {det?.backfill_done_at ? `${T("과거분 완료")} ${localDT(det.backfill_done_at)}` : T("과거분 채우기 대기 (자동)")}</span>}
+          </div></td>
           <td style={{ fontSize: 12 }}>{(() => {
             const ds = disc?.byCreator.get(c.id);
             if (!disc?.configured) return <span style={{ color: "var(--faint)" }}>{T("미설정")}</span>;
@@ -1167,11 +1222,87 @@ function ConnTable({ creators }: { creators: Creator[] }) {
               <button className="btn" style={{ padding: "6px 11px", fontSize: 12, marginRight: 6 }} onClick={() => decide(c, "reject")}>{T("거절")}</button></>}
             {needLink && <button className="btn acc" style={{ padding: "6px 11px", fontSize: 12, marginRight: 6 }} onClick={() => copyConnectLink(c)}>{copiedId === c.id ? T("복사됨 ✓") : T("연결 링크 복사")}</button>}
             {s === "active" && <button className="btn" style={{ padding: "6px 11px", fontSize: 12, marginRight: 6 }} disabled={syncing === c.id} onClick={() => sync(c)}>{syncing === c.id ? T("동기화 중…") : T("동기화")}</button>}
+            {bucketOf(c) === "connected" && igd?.collectReady && <button className="btn" style={{ padding: "6px 11px", fontSize: 12, marginRight: 6 }} disabled={!!igFill} onClick={() => igBackfill(c)}>{igFill === c.id ? T("채우는 중…") : T("과거분 채우기")}</button>}
             <button className="btn" style={{ padding: "6px 11px", fontSize: 12 }} onClick={() => setConn(c)}>{bucketOf(c) === "none" ? T("연동하기") : T("재연동")}</button></td></tr>);
       })}
     </tbody></table></div>
+    {igd?.collectReady && <InsightShotAdmin creators={creators} />}
     {conn && <ConnModal creator={conn} onClose={() => setConn(null)} onDone={() => setTick((t) => t + 1)} />}
   </>);
+}
+
+// 스크린샷 예비 수단 — 운영진 화면: 입력 대기(업로드됨) / 미제출(건너뜀·기한 지남) / 요청 중
+type ShotItem = {
+  content_id: string; creator_id: string; requested_at: string; due_until: string; status: string;
+  uploaded_at?: string | null; imageUrl?: string | null;
+  content?: { product?: string | null; permalink?: string | null; thumbnail_url?: string | null; published_at?: string | null } | null;
+};
+function InsightShotAdmin({ creators }: { creators: Creator[] }) {
+  const [items, setItems] = useState<ShotItem[] | null>(null);
+  const [form, setForm] = useState<Record<string, Record<string, string>>>({});
+  const [saving, setSaving] = useState("");
+  const load = useCallback(async () => {
+    try {
+      const res = await discFetch("/api/ig/insight-shot");
+      const j = await res.json().catch(() => ({}));
+      setItems(res.ok ? (j.items ?? []) : []);
+    } catch { setItems([]); }
+  }, []);
+  useEffect(() => { load(); }, [load]);
+  if (!items) return null;
+  const nameOf = (id: string) => { const c = creators.find((x) => x.id === id); return c ? withCode(c.name) : "—"; };
+  const waiting = items.filter((i) => i.status === "uploaded");
+  const missing = items.filter((i) => i.status === "skipped" || i.status === "expired");
+  const open = items.filter((i) => i.status === "requested");
+  const set = (id: string, k: string, v: string) => setForm((f) => ({ ...f, [id]: { ...(f[id] ?? {}), [k]: v } }));
+  async function save(i: ShotItem) {
+    setSaving(i.content_id);
+    try {
+      const res = await discFetch("/api/ig/insight-shot", { method: "POST", body: JSON.stringify({ contentId: i.content_id, action: "enter", ...(form[i.content_id] ?? {}) }) });
+      const j = await res.json().catch(() => ({}));
+      if (!res.ok) alert(j.error || res.status); else await load();
+    } catch (e) { alert((e as Error).message); }
+    setSaving("");
+  }
+  const FIELDS: [string, string][] = [["views", "조회수"], ["reach", "도달"], ["saved", "저장"], ["shares", "공유"]];
+  const post = (i: ShotItem) => (<>
+    <b>{nameOf(i.creator_id)}</b> · {i.content?.product ?? "—"}
+    {i.content?.published_at && <span style={{ color: "var(--faint)" }}> · {T("게시")} {String(i.content.published_at).slice(0, 10)}</span>}
+    {i.content?.permalink && <> · <a href={canonicalIgUrl(i.content.permalink)} target="_blank" rel="noreferrer">{T("게시물")}</a></>}
+  </>);
+  const inputs = (i: ShotItem) => (
+    <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center", marginTop: 6 }}>
+      {FIELDS.map(([k, l]) => (
+        <input key={k} style={{ ...inp, width: 96, padding: "6px 8px" }} inputMode="numeric" placeholder={T(l)}
+          value={form[i.content_id]?.[k] ?? ""} onChange={(e) => set(i.content_id, k, e.target.value)} />
+      ))}
+      <button className="btn acc" style={{ padding: "6px 11px", fontSize: 12 }} disabled={saving === i.content_id} onClick={() => save(i)}>{saving === i.content_id ? T("저장 중…") : T("저장")}</button>
+    </div>
+  );
+  return (
+    <div className="card pad" style={{ marginTop: 18 }}>
+      <div style={{ fontWeight: 700, fontSize: 14, marginBottom: 4 }}>{T("스크린샷 예비 수단 (연결 안 된 CC의 전략 PR D+7)")}</div>
+      <div style={{ fontSize: 12, color: "var(--faint)", marginBottom: 12 }}>
+        {T("입력한 숫자는 ‘직접 입력’으로 표시됩니다.")} {T("요청 중")} {open.length}{T("건")}
+      </div>
+      <div style={{ fontWeight: 600, fontSize: 13, margin: "6px 0" }}>{T("입력 대기")} ({waiting.length})</div>
+      {!waiting.length && <div className="note" style={{ fontSize: 12.5 }}>—</div>}
+      {waiting.map((i) => (
+        <div key={i.content_id} style={{ display: "flex", gap: 12, padding: "10px 0", borderTop: "1px solid var(--border)" }}>
+          {i.imageUrl && <a href={i.imageUrl} target="_blank" rel="noreferrer"><img src={i.imageUrl} alt="" style={{ width: 72, height: 128, objectFit: "cover", borderRadius: 8 }} /></a>}
+          <div style={{ fontSize: 12.5, flex: 1, minWidth: 0 }}>{post(i)}{inputs(i)}</div>
+        </div>
+      ))}
+      <div style={{ fontWeight: 600, fontSize: 13, margin: "14px 0 6px" }}>{T("미제출")} ({missing.length})</div>
+      {!missing.length && <div className="note" style={{ fontSize: 12.5 }}>—</div>}
+      {missing.map((i) => (
+        <div key={i.content_id} style={{ padding: "8px 0", borderTop: "1px solid var(--border)", fontSize: 12.5 }}>
+          <span className="pill p-warn" style={{ marginRight: 6 }}><span className="d" />{i.status === "skipped" ? T("건너뜀") : T("기한 지남")}</span>{post(i)}
+          <details style={{ marginTop: 4 }}><summary style={{ cursor: "pointer", color: "var(--muted)", fontSize: 12 }}>{T("직접 받은 숫자 입력")}</summary>{inputs(i)}</details>
+        </div>
+      ))}
+    </div>
+  );
 }
 
 function ConnModal({ creator, onClose }: { creator: Creator; onClose: () => void; onDone: () => void }) {
@@ -1553,7 +1684,7 @@ function ContentActions({ c }: { c?: Content | null }) {
       <div style={{ display: "flex", gap: 12, alignItems: "flex-start", marginBottom: 14 }}>
         {c.thumbnailUrl ? <img src={c.thumbnailUrl} alt="" style={{ width: 72, height: 96, objectFit: "cover", borderRadius: 8, flexShrink: 0 }} /> : null}
         <div style={{ minWidth: 0 }}>
-          <div style={{ fontWeight: 700, fontSize: 14 }}>{contentLabel(c, [c])}</div>
+          <div style={{ fontWeight: 700, fontSize: 14 }}>{contentLabel(c, [c])}{c.manualMetrics && <span className="pill p-plan" style={{ marginLeft: 6 }}>{T("직접 입력")}</span>}</div>
           <div style={{ fontSize: 12, color: "var(--muted)", marginTop: 2 }}>{withCode(c.creatorName)}{c.brandName ? ` · ${c.brandName}` : ""}</div>
           {c.permalink && <a className="btn sm" href={link} target="_blank" rel="noreferrer" style={{ marginTop: 8, display: "inline-block" }}>▶ {T("영상 열기")}</a>}
         </div>
@@ -3840,6 +3971,7 @@ export function CreatorView({ pane, d, scope, month = defaultMonth(), onNav }: {
     const brandRows = Object.entries(byBrand).sort((a, b) => a[0].localeCompare(b[0]));
     return (<>
       <IgCard creator={cr} />
+      <InsightShotRequests contents={mine} />
       {remBanner}
       <div className="grid-kpi">
         <Kpi lab={T("팔로워")} val={fmt(cr?.followers ?? 0)} spark={hasTrend ? series.map((v) => v / 1000) : undefined} />

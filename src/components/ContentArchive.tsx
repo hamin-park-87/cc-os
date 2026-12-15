@@ -135,7 +135,7 @@ function VideoModal({ content: c, tagBrands, onTag, onChanged, onClose }: { cont
             <button className="iconbtn" style={{ marginLeft: "auto" }} onClick={onClose}>✕</button>
           </div>
           <h3>{c.product}</h3>
-          <div className="note"><span>{c.publishedAt ? `${T("업로드")} ${c.publishedAt}` : `${T("업로드 예정")} ${c.plannedDate}`}</span></div>
+          <div className="note"><span>{c.publishedAt ? `${T("업로드")} ${c.publishedAt}` : `${T("업로드 예정")} ${c.plannedDate}`}</span>{c.manualMetrics && <span className="pill p-plan" style={{ marginLeft: 6 }}>{T("직접 입력")}</span>}</div>
           <div className="mgrid">
             {([[T("조회수"), c.views], [T("도달"), c.reach], [T("좋아요"), c.likes], [T("저장"), c.saves], [T("댓글"), c.comments], [T("공유"), c.shares]] as [string, number][]).map(([l, v]) => (
               <div className="m" key={l}><div className="l">{l}</div><div className="v">{v ? fmt(v) : "—"}</div></div>

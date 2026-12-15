@@ -140,6 +140,7 @@ export interface Content {
   archivedVideoUrl?: string | null;
   // 최신 스냅샷 (편의)
   views: number; reach: number; likes: number; comments: number; saves: number; shares: number; watch?: number;
+  manualMetrics?: boolean;        // 최신 지표가 스크린샷 보고 운영진이 직접 입력한 값
 }
 
 export interface Deal {

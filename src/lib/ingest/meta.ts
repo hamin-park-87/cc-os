@@ -80,7 +80,7 @@ export async function refreshToken(token: string): Promise<{ accessToken: string
   return { accessToken: j.access_token, expiresIn: j.expires_in ?? 5184000 };
 }
 
-async function g(path: string, params: Record<string, string>) {
+export async function igGet(path: string, params: Record<string, string>) {
   const p = new URLSearchParams(params);
   const { ok, j } = await getJson(`${GRAPH}/${API_VERSION}/${path}?${p.toString()}`);
   if (!ok || j.error) throw igError(j, `Graph 요청 실패: ${path}`);
@@ -89,7 +89,7 @@ async function g(path: string, params: Record<string, string>) {
 
 // 계정 프로필 (username·account_type·followers·media_count)
 export async function fetchProfile(token: string) {
-  return g("me", { fields: "user_id,username,account_type,followers_count,follows_count,media_count", access_token: token });
+  return igGet("me", { fields: "user_id,username,account_type,followers_count,follows_count,media_count", access_token: token });
 }
 
 // IngestProvider 구현 — 토큰을 클로저로 주입해 사용
@@ -114,7 +114,7 @@ export function metaProvider(token: string): IngestProvider {
       return out.slice(0, MAX);
     },
     async fetchContentMetrics(igMediaId: string): Promise<ContentMetric> {
-      const j = await g(`${igMediaId}/insights`, { metric: "views,reach,likes,comments,saved,shares", access_token: token });
+      const j = await igGet(`${igMediaId}/insights`, { metric: "views,reach,likes,comments,saved,shares", access_token: token });
       const v: Record<string, number> = {};
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       for (const row of (j.data ?? [])) v[row.name] = row.values?.[0]?.value ?? row.total_value?.value ?? 0;
@@ -128,7 +128,7 @@ export function metaProvider(token: string): IngestProvider {
       return { followers: p.followers_count ?? 0, reach: 0, views: 0, profileViews: 0 };
     },
     async fetchAudience(igUserId: string): Promise<AudienceMetric> {
-      const call = (breakdown: string) => g(`${igUserId}/insights`, {
+      const call = (breakdown: string) => igGet(`${igUserId}/insights`, {
         metric: "follower_demographics", period: "lifetime", metric_type: "total_value", breakdown, access_token: token,
       }).then((j) => j.data ?? []).catch(() => []);
       try {

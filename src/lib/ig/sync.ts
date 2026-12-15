@@ -1,64 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { metaProvider, fetchProfile } from "@/lib/ingest/meta";
 import type { ReelRaw } from "@/lib/ingest/provider";
-import { recordSuccess, recordFailure } from "@/lib/ig/health";
 
-// 크리에이터 1명 동기화 (수동 버튼 + 크론 공용). admin = service_role 클라이언트.
-// opts.maxMetrics: 인사이트를 조회할 최근 콘텐츠 수 (크론은 작게 → 타임아웃 방지)
-export async function syncCreatorData(admin: SupabaseClient, creatorId: string, opts: { maxMetrics?: number } = {}) {
-  const maxMetrics = opts.maxMetrics ?? 300;
-  const { data: acct } = await admin.from("ig_accounts").select("ig_user_id, token").eq("creator_id", creatorId).maybeSingle();
-  if (!acct?.token) throw new Error("연동된 인스타 계정이 없습니다");
-  const igToken = acct.token as string;
-  // 실패 기록용 (새 칸이 없으면 null → 기본값으로 처리)
-  const { data: acctMeta } = await admin.from("ig_accounts").select("expires_at, fail_count, last_error_at").eq("creator_id", creatorId).maybeSingle();
-  const provider = metaProvider(igToken);
-  const today = new Date().toISOString().slice(0, 10);
-  try {
-    // 프로필 → 팔로워 + 계정 스냅샷
-    const profile = await fetchProfile(igToken);
-    const followers = profile.followers_count ?? 0;
-    await admin.from("creators").update({ followers }).eq("id", creatorId);
-    await admin.from("creator_account_snapshots").upsert(
-      { creator_id: creatorId, date: today, followers }, { onConflict: "creator_id,date" });
-    // 동기화 시각을 조기에 기록 (이후 미디어 루프가 느려도/중단돼도 최신화 반영)
-    await recordSuccess(admin, creatorId, { last_synced_at: new Date().toISOString() });
-
-    // 미디어 수집
-    const reels = await provider.fetchRecentReels(acct.ig_user_id ?? "");
-    const idByMedia = await upsertReelsToContents(admin, creatorId, reels);
-    // 최근 maxMetrics건만 인사이트 조회 (느린 부분 제한)
-    let metricCount = 0;
-    for (let i = 0; i < Math.min(reels.length, maxMetrics); i++) {
-      const r = reels[i]; const cid = idByMedia.get(r.igMediaId);
-      if (!cid) continue;
-      try {
-        const m = await provider.fetchContentMetrics(r.igMediaId);
-        await admin.from("content_metric_snapshots").upsert({
-          content_id: cid, captured_at: `${today}T00:00:00Z`,
-          views: m.views, reach: m.reach, likes: m.likes, comments: m.comments, saved: m.saved, shares: m.shares,
-        }, { onConflict: "content_id,captured_at" });
-        metricCount++;
-      } catch { /* 인사이트 미지원 미디어 건너뜀 */ }
-    }
-    // 오디언스(성별·연령) 수집 — IG follower_demographics. 미지원 계정이면 조용히 건너뜀.
-    try {
-      const aud = await provider.fetchAudience(acct.ig_user_id ?? "");
-      const parsed = parseAudience(aud.genderAge);
-      const countries = parseTopBreakdown(aud.country);
-      const cities = parseTopBreakdown(aud.city);
-      if (parsed || countries.length || cities.length) await admin.from("audience_snapshots").upsert(
-        { creator_id: creatorId, date: today, female_pct: parsed?.female ?? null, ages: parsed?.ages ?? null, countries, cities, raw: aud.genderAge },
-        { onConflict: "creator_id,date" });
-    } catch { /* 데모그래픽 미지원 계정 */ }
-
-    return { followers, contents: reels.length, metrics: metricCount };
-  } catch (e) {
-    // 토큰 무효(190 계열)일 때만 끊김 처리. 그 외는 일시 오류로 기록(연속 실패 일수 +1)
-    await recordFailure(admin, { creator_id: creatorId, ...(acctMeta ?? {}) }, e);
-    throw e;
-  }
-}
+// 수집 공용 도우미. 실제 수집 순서·주기는 ./collect.ts (매일 자동 작업 + 수동 동기화).
 
 // 수집한 게시물 → contents 반영 (CC별 연동 동기화 + 회사 계정 공개 데이터 수집 공용).
 // 규칙: 이미 등록된 PR/딜(비-own) 콘텐츠는 kind·product·brand를 보존하고 미디어 칸만 갱신,

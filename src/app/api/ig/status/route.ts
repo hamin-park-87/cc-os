@@ -17,16 +17,18 @@ async function requireAdmin(req: NextRequest) {
 export async function GET(req: NextRequest) {
   if (!(await requireAdmin(req))) return NextResponse.json({ error: "forbidden" }, { status: 403 });
   const admin = getAdminClient();
-  const full = await admin.from("ig_accounts")
-    .select("creator_id, status, expires_at, last_synced_at, linked_at, ig_username, fail_count, last_error, last_error_at");
-  let accounts = full.data ?? [];
-  const dbReady = !full.error;
-  if (full.error) {
-    const basic = await admin.from("ig_accounts").select("creator_id, status, expires_at, last_synced_at, linked_at");
-    accounts = (basic.data ?? []) as typeof accounts;
+  // 새 칸부터 시도 → 없으면(SQL 실행 전) 이전 칸으로
+  const BASIC = "creator_id, status, expires_at, last_synced_at, linked_at";
+  const V2 = `${BASIC}, ig_username, fail_count, last_error, last_error_at`;
+  const V3 = `${V2}, backfill_done_at, last_periodic_at, last_account_month, audience_error, audience_error_at`;
+  let accounts: Record<string, unknown>[] = [];
+  let level = 0;
+  for (const [i, cols] of [[3, V3], [2, V2], [1, BASIC]] as const) {
+    const r = await admin.from("ig_accounts").select(cols);
+    if (!r.error) { accounts = (r.data ?? []) as unknown as Record<string, unknown>[]; level = i; break; }
   }
   const pend = await admin.from("ig_link_requests").select("creator_id, ig_username, registered_handle, created_at");
-  return NextResponse.json({ accounts, pending: pend.data ?? [], dbReady: dbReady && !pend.error });
+  return NextResponse.json({ accounts, pending: pend.data ?? [], dbReady: level >= 2 && !pend.error, collectReady: level >= 3 });
 }
 
 export async function POST(req: NextRequest) {

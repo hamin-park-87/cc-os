@@ -1,35 +1,31 @@
 import { NextRequest, NextResponse } from "next/server";
-import { createClient } from "@supabase/supabase-js";
-import { getAdminClient } from "@/lib/supabase/admin";
-import { syncCreatorData } from "@/lib/ig/sync";
+import { requireAdmin } from "@/lib/ig/discovery";
+import { loadAccounts, collectPeriodic, backfillCreator } from "@/lib/ig/collect";
+import { recordFailure } from "@/lib/ig/health";
 
-export const maxDuration = 120;
+export const maxDuration = 300;
 
-// 관리자 트리거 동기화: 크리에이터 인스타 데이터 → 스냅샷/콘텐츠 반영.
-// POST body: { creatorId }
+// 운영진 수동 실행 (CC 1명)
+// POST { creatorId, mode?: "sync" | "backfill" }
+//  sync: 최근 60일 게시물 지표 (정기 수집과 같음)
+//  backfill: 과거분 채우기 — 계약일 이후 게시물 중 지표가 없는 것. 시간이 모자라면 complete=false → 다시 누르면 이어서
 export async function POST(req: NextRequest) {
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL!;
-  const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!;
-  let body: { creatorId?: string };
+  const auth = await requireAdmin(req);
+  if ("error" in auth) return NextResponse.json({ error: auth.error }, { status: auth.status });
+  const { admin } = auth;
+  let body: { creatorId?: string; mode?: string };
   try { body = await req.json(); } catch { return NextResponse.json({ error: "bad request" }, { status: 400 }); }
   const { creatorId } = body;
   if (!creatorId) return NextResponse.json({ error: "creatorId 필요" }, { status: 400 });
-
-  // 1) 관리자 검증
-  const token = req.headers.get("authorization")?.replace("Bearer ", "");
-  if (!token) return NextResponse.json({ error: "로그인 필요" }, { status: 401 });
-  const anon = createClient(url, anonKey);
-  const { data: { user } } = await anon.auth.getUser(token);
-  if (!user) return NextResponse.json({ error: "인증 실패" }, { status: 401 });
-  const admin = getAdminClient();
-  const { data: caller } = await admin.from("profiles").select("role").eq("id", user.id).maybeSingle();
-  if (caller?.role !== "admin") return NextResponse.json({ error: "관리자만 동기화할 수 있습니다" }, { status: 403 });
-
-  // 2) 동기화 (수동: 최근 50건 지표)
+  const { accts } = await loadAccounts(admin, creatorId);
+  const a = accts[0];
+  if (!a?.token) return NextResponse.json({ error: "연동된 인스타 계정이 없습니다" }, { status: 404 });
+  const deadline = Date.now() + 240_000;
   try {
-    const r = await syncCreatorData(admin, creatorId, { maxMetrics: 50 });
-    return NextResponse.json({ ok: true, ...r });
+    if (body.mode === "backfill") return NextResponse.json({ ok: true, ...(await backfillCreator(admin, a, deadline)) });
+    return NextResponse.json({ ok: true, ...(await collectPeriodic(admin, a, { deadline })) });
   } catch (e) {
+    await recordFailure(admin, a, e);
     return NextResponse.json({ error: (e as Error).message }, { status: 502 });
   }
 }
