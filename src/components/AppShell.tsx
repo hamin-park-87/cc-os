@@ -17,7 +17,7 @@ const NAV: Record<string, NavGroup[]> = {
     { group: "", items: [["a-matrix", "대시보드"]] },
     { group: "제작", items: [["a-assign", "배정 관리"], ["a-orient", "오리엔시트"], ["a-schedule", "제작 일정"]] },
     { group: "PR 안건", items: [["a-deals", "PR 안건"], ["a-clients", "의뢰사 관리"]] },
-    { group: "크리에이터", items: [["a-roster", "크리에이터 관리"], ["a-insights", "크리에이터 인사이트"], ["a-feedback", "CC 피드백"]] },
+    { group: "크리에이터", items: [["a-roster", "크리에이터 관리"], ["a-insights", "크리에이터 인사이트"], ["a-feedback", "CC 피드백"], ["a-score", "평가"]] },
     { group: "브랜드", items: [["a-brands", "브랜드 관리"], ["a-billing", "브랜드 청구 현황"]] },
     { group: "설정", items: [["a-accounts", "계정·권한"], ["a-conn", "연동 상태"]] },
   ],
@@ -85,7 +85,7 @@ const BOT_NAV: Record<string, { key: string; label: string; icon: string }[]> = 
 // - PR 안건·ah!channel PR 안건·의뢰사 관리·브랜드 관리: 최대 1440px 가운데 정렬, 표는 내용 폭만큼 (content-mid)
 // - 브랜드 청구 현황: 기본 1180px 유지
 // 위 화면 모두 표 머리글 13px·진하게 (content-tables)
-const WIDE_PANES = new Set(["a-schedule"]);
+const WIDE_PANES = new Set(["a-schedule", "a-score"]);
 const MID_PANES = new Set(["a-clients", "a-deals", "a-deals-ah", "a-brands"]);
 const TABLE_PANES = new Set(["a-schedule", "a-clients", "a-deals", "a-deals-ah", "a-brands", "a-billing"]);
 const contentClass = (pane: string) => ["content", WIDE_PANES.has(pane) && "content-wide", MID_PANES.has(pane) && "content-mid", TABLE_PANES.has(pane) && "content-tables"].filter(Boolean).join(" ");

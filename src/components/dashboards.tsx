@@ -19,6 +19,7 @@ import { BrandBillingView } from "./BrandBilling";
 import { RowMenu, type RowMenuItem } from "./RowMenu";
 import { IgCard, InsightShotRequests, igBucket, startIgConnect, type IgBucket } from "./IgConnect";
 import { loadMyAllocations, ALLOC_LABEL, type Allocation } from "@/lib/billing";
+import { ScorecardView } from "./Scorecard";
 
 export interface Bundle {
   brands: Brand[]; creators: Creator[]; contents: Content[];
@@ -229,6 +230,7 @@ export function AdminView({ pane, d, month, email, onNav }: { pane: string; d: B
   if (pane === "a-cost") return <CostTable creators={dNM.creators} />;
   if (pane === "a-insights") return <Insights creators={dNM.creators} contents={d.contents} onNav={onNav} />;
   if (pane === "a-feedback") return <FeedbackView d={d} month={month} />;
+  if (pane === "a-score") return <ScorecardView d={d} />;
   if (pane === "a-accounts") return <AccountsTable creators={dNM.creators} brands={d.brands} email={email} />;
   if (pane === "a-archive") return <ContentArchive contents={d.contents} strategicBrands={d.brands.map((b) => b.name)} tagBrands={d.brands.length ? d.brands.map((b) => b.name) : ALL_BRANDS} onTag={(c, bn) => tagContentBrand(c.id, bn, d.brands)} />;
   if (pane === "a-conn") return <ConnTable creators={d.creators} />;
