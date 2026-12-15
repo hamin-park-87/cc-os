@@ -931,15 +931,50 @@ function CreatorEditModal({ creator, all, onClose, onSaved }: { creator: Creator
   );
 }
 
+// ── 인스타 공개 데이터 수집 (회사 계정 1개 · Business Discovery) — 관리자 「연동 상태」 화면 ──
+type DiscStatus = { creator_id: string; username: string | null; ok: boolean | null; error_code: string | null; error_message: string | null; last_attempt_at: string | null; last_success_at: string | null; backfill_done_at: string | null };
+type DiscInfo = { configured: boolean; tableReady: boolean; targets: string[]; byCreator: Map<string, DiscStatus> } | null;
+const DISC_REASON: Record<string, string> = {
+  not_found: "계정을 찾을 수 없음 (사용자명 변경 또는 비즈니스·크리에이터 계정 아님)",
+  rate_limit: "호출 제한 — 다음 회차에 재시도",
+  token: "회사 계정 토큰 오류",
+  not_configured: "미설정",
+  other: "조회 실패",
+};
+async function discFetch(path: string, init?: RequestInit) {
+  const { data: { session } } = await getSupabase().auth.getSession();
+  if (!session) throw new Error(T("관리자 로그인이 필요합니다 (비밀번호로 로그인 후)"));
+  return fetch(path, { ...init, headers: { "Content-Type": "application/json", Authorization: `Bearer ${session.access_token}` } });
+}
+function useDiscovery() {
+  const [info, setInfo] = useState<DiscInfo>(null);
+  const load = useCallback(async () => {
+    const empty = { configured: false, tableReady: false, targets: [], byCreator: new Map<string, DiscStatus>() };
+    if (!supabaseConfigured) { setInfo(empty); return; }
+    try {
+      const res = await discFetch("/api/ig/discovery");
+      const j = await res.json().catch(() => ({}));
+      if (!res.ok) { setInfo(empty); return; }
+      setInfo({ configured: !!j.configured, tableReady: !!j.tableReady, targets: j.targets ?? [], byCreator: new Map((j.statuses ?? []).map((r: DiscStatus) => [r.creator_id, r])) });
+    } catch { setInfo(empty); }
+  }, []);
+  useEffect(() => { load(); }, [load]);
+  return { info, reload: load };
+}
+
 function ConnTable({ creators }: { creators: Creator[] }) {
   const [, setTick] = useState(0);
   const [conn, setConn] = useState<Creator | null>(null);
   const [syncing, setSyncing] = useState<string>("");
-  const [fConn, setFConn] = useState<"" | "connected" | "none">("");
-  const base = creators.filter((c) => c.status === "active" || c.ig);
+  const [fConn, setFConn] = useState<"" | "connected" | "none" | "disc_fail">("");
+  const { info: disc, reload: reloadDisc } = useDiscovery();
+  const [backfill, setBackfill] = useState<string>(""); // 진행 표시 (예: "3/40")
+  const discTargets = new Set(disc?.targets ?? []);
+  const base = creators.filter((c) => c.status === "active" || c.ig || discTargets.has(c.id));
+  const discFailed = (c: Creator) => disc?.byCreator.get(c.id)?.ok === false;
   const isConnected = (c: Creator) => c.ig?.status === "active";
   const list = base
-    .filter((c) => fConn === "" || (fConn === "connected" ? isConnected(c) : !isConnected(c)))
+    .filter((c) => fConn === "" || (fConn === "disc_fail" ? discFailed(c) : fConn === "connected" ? isConnected(c) : !isConnected(c)))
     .sort(cmpCreatorByCode);
   async function sync(c: Creator) {
     setSyncing(c.id);
@@ -956,7 +991,45 @@ function ConnTable({ creators }: { creators: Creator[] }) {
     } catch (e) { alert(T("동기화 실패: ") + (e as Error).message); }
     setSyncing(""); setTick((t) => t + 1);
   }
+  // 과거분(2026-09-01~) 일괄 수집 — CC를 한 명씩 차례로, 사이에 간격. 토큰·호출 제한이면 멈춤(다시 누르면 남은 CC부터).
+  async function runBackfill() {
+    if (!disc) return;
+    const ordered = creators.filter((c) => discTargets.has(c.id)).sort(cmpCreatorByCode);
+    let todo = ordered.filter((c) => !disc.byCreator.get(c.id)?.backfill_done_at);
+    if (!todo.length) {
+      if (!confirm(T("모든 CC의 과거분 수집이 끝났습니다. 처음부터 다시 수집할까요?"))) return;
+      todo = ordered;
+    } else if (!confirm(`${todo.length}${T("명의 과거분(2026-09-01 이후 게시물)을 수집합니다. 몇 분 걸릴 수 있어요. 진행할까요?")}`)) return;
+    let ok = 0, failed = 0, stopMsg = "";
+    for (let i = 0; i < todo.length; i++) {
+      setBackfill(`${i + 1}/${todo.length}`);
+      try {
+        const res = await discFetch("/api/ig/discovery-backfill", { method: "POST", body: JSON.stringify({ creatorId: todo[i].id }) });
+        const j = await res.json().catch(() => ({}));
+        if (j.stop) { stopMsg = T(DISC_REASON[j.code] ?? DISC_REASON.other); break; }
+        if (res.ok && j.ok) ok++; else failed++;
+      } catch (e) { stopMsg = (e as Error).message; break; }
+      if (i < todo.length - 1) await new Promise((r) => setTimeout(r, 1500));
+    }
+    setBackfill("");
+    alert(`${T("과거분 수집")} · ${T("성공")} ${ok} · ${T("조회 실패")} ${failed}` + (stopMsg ? `\n${T("중단")}: ${stopMsg}\n${T("다시 누르면 남은 CC부터 이어서 수집합니다.")}` : ""));
+    reloadDisc();
+  }
   return (<>
+    <div className="card pad" style={{ marginBottom: 18 }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+        <div style={{ fontWeight: 700, fontSize: 14 }}>{T("공개 데이터 수집 (회사 계정)")}</div>
+        {disc === null ? <span className="hint">{T("확인 중…")}</span>
+          : disc.configured ? <span className="pill p-ok"><span className="d" />{T("설정됨")}</span>
+          : <span className="pill p-plan"><span className="d" />{T("미설정")}</span>}
+        {disc?.configured && !disc.tableReady && <span className="pill p-warn"><span className="d" />{T("DB 준비 필요 (ig_discovery.sql 실행)")}</span>}
+        {disc?.configured && disc.tableReady && <button className="btn acc" style={{ marginLeft: "auto", padding: "6px 11px", fontSize: 12 }} disabled={!!backfill} onClick={runBackfill}>{backfill ? `${T("수집 중…")} ${backfill}` : T("과거분 수집 (2026-09-01~)")}</button>}
+      </div>
+      <div style={{ fontSize: 12, color: "var(--faint)", marginTop: 8 }}>
+        {T("CC 로그인 없이, 회사 인스타 계정으로 CC의 공개 데이터(팔로워·게시물·좋아요·댓글)를 매일 1회 자동 수집합니다. 대상: 휴면이 아니고 IG 핸들이 있는 CC.")}
+        {disc && !disc.configured && <> {T("Vercel 환경변수 IG_DISCOVERY_USER_ID · IG_DISCOVERY_TOKEN 을 넣으면 시작됩니다.")}</>}
+      </div>
+    </div>
     <div className="card pad" style={{ marginBottom: 18 }}>
       <div style={{ fontWeight: 700, fontSize: 14, marginBottom: 10 }}>{T("연동 방법 (4단계)")}</div>
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(180px,1fr))", gap: 12, fontSize: 12.5, color: "var(--muted)" }}>
@@ -974,11 +1047,12 @@ function ConnTable({ creators }: { creators: Creator[] }) {
         <option value="">{T("전체")}</option>
         <option value="connected">{T("연동됨")}</option>
         <option value="none">{T("미연동")}</option>
+        <option value="disc_fail">{T("공개 데이터 조회 실패")}</option>
       </select>
       <span className="count">{list.length}{T("명")}</span>
     </div>
     <div className="tablewrap"><table><thead><tr>
-      <th>{T("번호")}</th><th>{T("크리에이터")}</th><th>{T("IG 핸들")}</th><th>{T("연동일")}</th><th>{T("마지막 동기화")}</th><th>{T("상태")}</th><th></th>
+      <th>{T("번호")}</th><th>{T("크리에이터")}</th><th>{T("IG 핸들")}</th><th>{T("연동일")}</th><th>{T("마지막 동기화")}</th><th>{T("상태")}</th><th>{T("공개 데이터 수집")}</th><th></th>
     </tr></thead><tbody>
       {list.map((c) => {
         const s = c.ig?.status;
@@ -988,6 +1062,19 @@ function ConnTable({ creators }: { creators: Creator[] }) {
           <td className="num" style={{ color: "var(--muted)" }}>{c.ig?.linkedAt ? String(c.ig.linkedAt).slice(0, 10) : "—"}</td>
           <td className="num" style={{ color: synced ? "var(--accent-ink)" : "var(--faint)" }}>{synced ? `✓ ${synced}` : "—"}</td>
           <td><span className={`pill ${cls}`}><span className="d" />{lab}</span></td>
+          <td style={{ fontSize: 12 }}>{(() => {
+            const ds = disc?.byCreator.get(c.id);
+            if (!disc?.configured) return <span style={{ color: "var(--faint)" }}>{T("미설정")}</span>;
+            if (!ds) return <span style={{ color: "var(--faint)" }}>{discTargets.has(c.id) ? T("수집 전") : T("대상 아님")}</span>;
+            const last = localDT(ds.last_success_at);
+            return (<div style={{ display: "grid", gap: 3 }}>
+              {ds.ok === false
+                ? <span className="pill p-warn" title={ds.error_message ?? ""}><span className="d" />{T("조회 실패")}</span>
+                : <span className="num" style={{ color: "var(--accent-ink)" }}>✓ {last ?? "—"}</span>}
+              {ds.ok === false && <span style={{ color: "var(--muted)", maxWidth: 240, whiteSpace: "normal" }}>{T(DISC_REASON[ds.error_code ?? ""] ?? DISC_REASON.other)}{last ? ` · ${T("마지막 성공")} ${last}` : ""}</span>}
+              {ds.backfill_done_at && <span style={{ color: "var(--faint)" }}>{T("과거분 수집 완료")}</span>}
+            </div>);
+          })()}</td>
           <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
             {s === "active" && <button className="btn acc" style={{ padding: "6px 11px", fontSize: 12, marginRight: 6 }} disabled={syncing === c.id} onClick={() => sync(c)}>{syncing === c.id ? T("동기화 중…") : T("동기화")}</button>}
             <button className={`btn ${s === "active" ? "" : "acc"}`} style={{ padding: "6px 11px", fontSize: 12 }} onClick={() => setConn(c)}>{s === "active" ? T("재연동") : T("연동하기")}</button></td></tr>);
