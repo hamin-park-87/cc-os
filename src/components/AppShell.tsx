@@ -26,10 +26,9 @@ const NAV: Record<string, NavGroup[]> = {
     { group: "크리에이터", items: [["b-creators", "크리에이터"]] },
     { group: "콘텐츠", items: [["b-orient", "오리엔시트"], ["b-schedule", "제작 일정"], ["b-archive", "콘텐츠 아카이브"], ["b-secondary", "2차 활용"]] },
   ],
+  // 크리에이터: 메뉴 5개 (PR 안건·PR 정산은 한 화면 안 탭 / 콘텐츠 아카이브는 홈 하단 「최근 게시물」, 2차 활용은 동결로 메뉴에서 숨김)
   creator: [
-    { group: "", items: [["c-growth", "내 계정 성장"], ["c-profile", "내 프로필 관리"]] },
-    { group: "PR", items: [["c-deals", "PR 안건"], ["c-revenue", "PR 정산"]] },
-    { group: "콘텐츠", items: [["c-orient", "오리엔시트"], ["c-todo", "제작 일정"], ["c-content", "콘텐츠 아카이브"], ["c-secondary", "2차 활용"]] },
+    { group: "", items: [["c-growth", "홈"], ["c-todo", "제작 일정"], ["c-orient", "오리엔시트"], ["c-deals", "PR 안건·정산"], ["c-profile", "내 프로필"]] },
   ],
   ahchannel: [
     { group: "", items: [["ah-dash", "대시보드"]] },
@@ -44,9 +43,10 @@ const HIDDEN_NAV: Record<string, NavItem[]> = {
 // 메뉴에는 없지만 화면 안 탭으로 들어가는 화면 (링크·뒤로가기로 열 수 있게)
 const TAB_NAV: Record<string, NavItem[]> = {
   admin: [["a-deals-ah", "ah!channel PR 안건"], ["a-pr-inbox", "PR 인박스"]],
+  creator: [["c-revenue", "PR 안건·정산"], ["c-content", "콘텐츠 아카이브"], ["c-secondary", "2차 활용"], ["c-calendar", "제작 일정"]],
 };
 // 탭 화면 → 메뉴에서 불이 켜질 항목
-const TAB_PARENT: Record<string, string> = { "a-deals-ah": "a-deals", "a-pr-inbox": "a-deals" };
+const TAB_PARENT: Record<string, string> = { "a-deals-ah": "a-deals", "a-pr-inbox": "a-deals", "c-revenue": "c-deals", "c-calendar": "c-todo" };
 const flatNav = (role: string): NavItem[] => NAV[role].flatMap((g) => g.items);
 const allNav = (role: string): NavItem[] => [...flatNav(role), ...(HIDDEN_NAV[role] ?? []), ...(TAB_NAV[role] ?? [])];
 // 모바일 하단 고정 네비 — 역할별 자주 쓰는 탭. MORE_KEY = 전체 메뉴(☰) 열기
@@ -67,10 +67,10 @@ const BOT_NAV: Record<string, { key: string; label: string; icon: string }[]> = 
     { key: "b-secondary", label: "2차 활용", icon: "♻️" },
   ],
   creator: [
-    { key: "c-growth", label: "성장", icon: "📈" },
+    { key: "c-growth", label: "홈", icon: "🏠" },
     { key: "c-todo", label: "제작 일정", icon: "🗓" },
     { key: "c-orient", label: "오리엔", icon: "📋" },
-    { key: "c-content", label: "콘텐츠", icon: "🎬" },
+    { key: "c-deals", label: "PR", icon: "📥" },
     { key: "c-profile", label: "프로필", icon: "👤" },
   ],
   ahchannel: [
@@ -238,7 +238,7 @@ export function AppShell({ session, onLogout }: { session: Session; onLogout: ()
       <div className={`nav-scrim ${navOpen ? "show" : ""}`} onClick={() => setNavOpen(false)} />
       <aside className={`sidebar ${navOpen ? "open" : ""}`}>
         <div className="brandmark"><b className="logo">81'<span>DEGREE</span></b>
-          <button className="iconbtn nav-close" title="닫기" onClick={() => setNavOpen(false)}>✕</button></div>
+          <button className="iconbtn nav-close" title={t("닫기", lang)} onClick={() => setNavOpen(false)}>✕</button></div>
         <div className="navlabel">{t(ROLE_LABEL[effRole], lang)}{viewAs ? ` · ${viewAs.scope}` : ""}</div>
         {groups.map((g, gi) => (
           <div key={gi} className="navgroup">
@@ -284,7 +284,7 @@ export function AppShell({ session, onLogout }: { session: Session; onLogout: ()
           <div className="who"><b>{session.role === "admin" ? "81degree" : session.scope}</b>
             <small>{t(ROLE_LABEL[session.role], lang)} · {session.email}</small></div>
           <button className="iconbtn" title={t("비밀번호 변경", lang)} style={{ marginLeft: "auto" }} onClick={() => setPwOpen(true)}>🔑</button>
-          <button className="iconbtn" title="로그아웃" onClick={onLogout}>⎋</button>
+          <button className="iconbtn" title={t("로그아웃", lang)} onClick={onLogout}>⎋</button>
         </div>
       </aside>
       {pwOpen && <PasswordModal lang={lang} onClose={() => setPwOpen(false)} />}
@@ -315,7 +315,7 @@ export function AppShell({ session, onLogout }: { session: Session; onLogout: ()
           <button className="iconbtn tb-pc" title={t("데이터 새로고침", lang)} onClick={reload} disabled={reloading}>{reloading ? "⏳" : "🔄"}</button>
           <button className="iconbtn tb-pc" style={{ width: "auto", padding: "0 12px", fontSize: 12.5, fontWeight: 600 }} title={t("이 화면 링크 복사", lang)} onClick={copyLink}>{copied ? "✓ " + t("복사됨", lang) : "🔗 " + t("링크", lang)}</button>
           <button className="iconbtn tb-pc" style={{ width: "auto", padding: "0 12px", fontSize: 12.5, fontWeight: 600 }} onClick={toggleLang}>{lang === "ko" ? "日本語" : "KO"}</button>
-          <button className="iconbtn tb-pc" title="테마" onClick={toggleTheme}>◐</button>
+          <button className="iconbtn tb-pc" title={t("테마", lang)} onClick={toggleTheme}>◐</button>
           </div>
         </div>
         <IgLinkHandler role={session.role} ready={!!d} myCreatorId={session.role === "creator" ? d?.creators.find((x) => x.name === session.scope)?.id : null} />
