@@ -3030,7 +3030,11 @@ export function DealList({ deals, contents, readonly, creators, channel = "cc" }
           <span className="count">{list.length}{T("건")}</span>
         </div>
       )}
-      {!list.length ? <div className="placeholder">{T("조건에 맞는 PR 안건이 없어요.")}</div> :
+      {!list.length ? <div className="placeholder">{readonly ? T("진행 중인 PR 안건이 없어요. 새 안건이 정해지면 여기에 표시됩니다.") : T("조건에 맞는 PR 안건이 없어요.")}</div> :
+       mobile && readonly ? (
+        // 휴대폰(크리에이터): 안건 1건 = 카드 1장 (안건명·의뢰사·납기·단계·PR 비용·대시보드)
+        <div className="dl-cards">{list.map((dl) => <CreatorDealCard key={dl.id} dl={dl} />)}</div>
+       ) :
        mobile && !readonly ? (
         // 휴대폰(관리자): 안건 1건 = 카드 1장. 「다음 →」·「⋯」는 카드를 눌러 연 상세 화면 안에서.
         <div className="dl-cards">{list.map((dl) => <MobileDealCard key={dl.id} dl={dl} step={STEPS[dl.step]} showStale={showStale} onOpen={() => setEdit(dl)} />)}</div>
@@ -3110,7 +3114,7 @@ export function DealList({ deals, contents, readonly, creators, channel = "cc" }
             </div>
             <div className="row" style={{ marginTop: 12, gap: 22, fontSize: 12.5 }}>
               <span>{T("PR 비용")} <b className="num">{yen(dl.fee)}</b></span>
-              <span>{T("쉐어")} <b className="num">{dl.shareCompany}:{dl.shareCreator}</b></span>
+              {!readonly && <span>{T("쉐어")} <b className="num">{dl.shareCompany}:{dl.shareCreator}</b></span>}
               <span>{T("납기")} <b className="num">{md(dl.dueDate ?? undefined)}</b></span>
               <span>{T("업로드")} <b className="num">{md(dl.uploadDate ?? undefined)}</b></span>
             </div>
@@ -4055,6 +4059,88 @@ function RosterView({ d, month }: { d: Bundle; month: string }) {
 }
 
 /* ── CREATOR ───────────────────────────── */
+// 크리에이터 홈 ③ 「今月やること」 — 이번 달 배정 브랜드별 완료/배정 + 마감 임박·지연 (예전 빨간 알림 박스 내용을 여기로 흡수)
+function MonthTasks({ d, me, mine, month, rem, onNav }: { d: Bundle; me: string; mine: Content[]; month: string; rem: { label: string; du: number }[]; onNav?: (pane: string) => void }) {
+  const rows = d.assignments.filter((a) => a.creatorId === me && a.yearMonth === month && a.quota > 0).map((a) => {
+    const forBrand = mine.filter((c) => c.kind === "pr" && c.status !== "canceled" && (c.brandName === a.brandId || c.brandId === a.brandId));
+    const done = forBrand.filter((c) => c.status === "uploaded" && monthOf(c) === month).length;
+    const registered = forBrand.filter((c) => contentMonth(c) === month).length;
+    return { brand: a.brandId, quota: a.quota, done, registered };
+  }).sort((a, b) => a.brand.localeCompare(b.brand));
+  const left = rows.reduce((s, r) => s + Math.max(0, r.quota - r.done), 0);
+  // 월말 7일 전부터는 남은 건을 빨간색으로
+  const now = new Date();
+  const curMonth = now.toLocaleDateString("sv-SE").slice(0, 7);
+  const endOfMonth = new Date(now.getFullYear(), now.getMonth() + 1, 0);
+  const daysLeft = Math.round((endOfMonth.getTime() - new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime()) / 86400000);
+  const monthEndNear = month === curMonth && daysLeft <= 7;
+  const allDone = rows.length > 0 && left === 0 && rem.length === 0;
+  const urgent = rem.some((r) => r.du < 0) || (monthEndNear && left > 0);
+  return (
+    <div className="card pad" style={{ marginBottom: 18, ...(urgent ? { borderLeft: "3px solid var(--critical)" } : {}) }}>
+      <div className="sec-h" style={{ margin: "0 0 10px" }}>
+        <h2>{T("이번 달 해야 할 일")}</h2>
+        <span className="hint">{month.slice(0, 4)}. {+month.slice(5)}{T("월")}{month === curMonth ? ` · ${T("월말까지")} ${daysLeft <= 0 ? T("오늘") : `D-${daysLeft}`}` : ""}</span>
+      </div>
+      {!rows.length && !rem.length ? <div className="note">{T("이번 달 배정된 브랜드가 아직 없어요. 배정되면 여기에 표시됩니다.")}</div>
+        : allDone ? <div style={{ fontWeight: 700, color: "var(--success)", fontSize: 14 }}>✓ {T("이번 달 할 일은 모두 끝났어요")}</div>
+        : null}
+      {rows.length > 0 && <div style={{ display: "flex", flexDirection: "column", gap: 10, marginTop: allDone ? 10 : 0 }}>
+        {rows.map((r) => {
+          const p = r.quota ? Math.min(100, Math.round(r.done / r.quota * 100)) : 0;
+          const gap = Math.max(0, r.quota - r.done);
+          return <div key={r.brand}>
+            <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 14 }}>
+              <span style={{ width: 10, height: 10, borderRadius: 3, background: d.brands.find((b) => b.name === r.brand)?.color ?? BRAND_COLOR[r.brand] ?? "var(--surface-3)", flex: "none" }} />
+              <b style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{r.brand}</b>
+              <span className="num" style={{ whiteSpace: "nowrap" }}>{T("완료")} <b>{r.done}</b> / {T("배정")} {r.quota}</span>
+            </div>
+            <div style={{ height: 6, borderRadius: 4, background: "var(--surface-3)", marginTop: 5, overflow: "hidden" }}>
+              <div style={{ width: `${p}%`, height: "100%", background: gap ? (monthEndNear ? "var(--critical)" : "var(--accent)") : "var(--success)" }} />
+            </div>
+            {gap > 0 && r.registered < r.quota && <div style={{ fontSize: 12, color: "var(--muted)", marginTop: 3 }}>{T("일정 미등록")} {r.quota - r.registered}{T("건")} → {T("「제작 일정」에서 업로드 예정일을 입력하세요")}</div>}
+          </div>;
+        })}
+      </div>}
+      {rem.length > 0 && <div style={{ marginTop: 14, paddingTop: 12, borderTop: "1px solid var(--border)", display: "flex", flexDirection: "column", gap: 6 }}>
+        <div style={{ fontSize: 12.5, fontWeight: 700, color: "var(--critical)" }}>⏰ {T("마감 임박·지연")} {rem.length}{T("건")}</div>
+        {rem.slice(0, 6).map((r, i) => <div key={i} style={{ fontSize: 13.5, display: "flex", justifyContent: "space-between", gap: 10 }}>
+          <span style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{r.label}</span>
+          <b style={{ color: r.du < 0 ? "var(--critical)" : "var(--warning)", whiteSpace: "nowrap" }}>{r.du < 0 ? `${T("납기 경과")} ${-r.du}${T("일")}` : r.du === 0 ? T("오늘 마감") : `D-${r.du}`}</b>
+        </div>)}
+      </div>}
+      {(left > 0 || rem.length > 0) && onNav && <button className="btn" style={{ width: "100%", marginTop: 14, minHeight: 40 }} onClick={() => onNav("c-todo")}>{T("제작 일정 보기")} →</button>}
+    </div>
+  );
+}
+
+// 크리에이터 PR 안건 카드 (휴대폰) — 내부용 「다음 할 일」「차례」는 넣지 않음
+const CREATOR_STEP: [number, string][] = [[2, "검토 중"], [3, "의뢰사 확인 중"], [4, "계약 완료"], [5, "제작·업로드"], [7, "정산 진행 중"], [8, "입금 완료"]];
+const creatorStepLabel = (step: number) => T((CREATOR_STEP.find(([max]) => step <= max) ?? CREATOR_STEP[CREATOR_STEP.length - 1])[1]);
+function CreatorDealCard({ dl }: { dl: Deal }) {
+  const du = dl.dueDate ? Math.round((new Date(dl.dueDate).getTime() - Date.now()) / 86400000) : null;
+  const done = dl.step >= 8;
+  return (
+    <div className="dl-card" style={{ cursor: "default" }}>
+      <div className="dl-card-l1"><b className="clamp2">{dl.title}</b></div>
+      <div className="dl-card-l2 clamp1">{dl.client || T("의뢰사 미정")}</div>
+      <div className="dl-card-l3">
+        <span className={`pill ${done ? "p-ok" : dl.step >= 4 ? "p-acc" : "p-plan"}`}><span className="d" />{creatorStepLabel(dl.step)}</span>
+        <span style={{ fontSize: 13, color: !done && du != null && du < 0 && dl.step < 6 ? "var(--critical)" : "var(--muted)" }}>
+          {T("납기")} {dl.dueDate ? `${+dl.dueDate.slice(5, 7)}/${+dl.dueDate.slice(8, 10)}` : T("미정")}
+          {!done && dl.step < 6 && du != null && (du < 0 ? ` · ${T("납기 경과")} ${-du}${T("일")}` : du <= 7 ? ` · D-${du}` : "")}
+        </span>
+      </div>
+      <div className="dl-card-l4" style={{ alignItems: "center" }}>
+        <div style={{ flex: 1 }}>{T("PR 비용")} <b className="num">{yen(dl.fee)}</b></div>
+        {dl.shareToken
+          ? <a className="btn sm" style={{ minHeight: 40, display: "inline-flex", alignItems: "center" }} href={`/pr/${dl.shareToken}`} target="_blank" rel="noreferrer">🔗 {T("대시보드")}</a>
+          : <span style={{ fontSize: 12, color: "var(--faint)" }}>{T("대시보드 준비 중")}</span>}
+      </div>
+    </div>
+  );
+}
+
 export function CreatorView({ pane, d, scope, month = defaultMonth(), onNav }: { pane: string; d: Bundle; scope: string; month?: string; onNav?: (pane: string) => void }) {
   registerCreatorCodes(d.creators);
   const me = scope;
@@ -4117,19 +4203,12 @@ export function CreatorView({ pane, d, scope, month = defaultMonth(), onNav }: {
     const ups2 = mine.filter((c) => c.status === "uploaded" && c.views > 0);
     const avgSave = ups2.length ? (ups2.reduce((s, c) => s + (c.saves / c.views * 100), 0) / ups2.length).toFixed(1) : "0";
     const hasReal = ups2.length > 0;
-    // REQ-006: 브랜드별 영상 건수·월 투고 (이번 달, 전략 브랜드=pr)
-    const byBrand: Record<string, { videos: number; posts: number }> = {};
-    for (const c of mine) {
-      if (c.kind !== "pr" || c.status === "canceled" || contentMonth(c) !== month) continue;
-      const bn = c.brandName || c.brandId || "—";
-      const e = (byBrand[bn] ??= { videos: 0, posts: 0 });
-      e.videos++; if (c.status === "uploaded") e.posts++;
-    }
-    const brandRows = Object.entries(byBrand).sort((a, b) => a[0].localeCompare(b[0]));
+    // 홈 순서: ① 인스타 연결(끊김·미연결일 때만 크게) ② 스크린샷 요청(있을 때만) ③ 今月やること ④ 숫자 4개 ⑤ 팔로워 추이·오디언스 ⑥ 최근 게시물
+    // (예전 「브랜드별 제작·투고 현황」 표와 빨간 「마감 임박·지연 알림」 박스는 ③에 합침)
     return (<>
       <IgCard creator={cr} />
       <InsightShotRequests contents={mine} />
-      {remBanner}
+      <MonthTasks d={d} me={me} mine={mine} month={month} rem={rem} onNav={onNav} />
       <div className="grid-kpi">
         <Kpi lab={T("팔로워")} val={fmt(cr?.followers ?? 0)} spark={hasTrend ? series.map((v) => v / 1000) : undefined} />
         <Kpi lab={T("이번 달 조회")} val={hasReal ? fmt(monthViews) : "—"} />
@@ -4152,21 +4231,20 @@ export function CreatorView({ pane, d, scope, month = defaultMonth(), onNav }: {
           </>}
         </div>
       </div>
-      <div className="sec-h"><h2>{T("브랜드별 제작·투고 현황")}</h2><span className="hint">{month.slice(0, 4)}. {+month.slice(5)}{T("월")}</span></div>
-      {!brandRows.length ? <div className="placeholder">{T("이 달 배정된 전략 브랜드 콘텐츠가 없어요.")}</div> :
-        <div className="tablewrap"><table><thead><tr><th>{T("브랜드")}</th><th>{T("영상 건수")}</th><th>{T("월 투고")}</th></tr></thead><tbody>
-          {brandRows.map(([bn, e]) => (
-            <tr key={bn}><td><span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}><span style={{ width: 10, height: 10, borderRadius: 3, background: BRAND_COLOR[bn] ?? "var(--surface-3)" }} />{bn}</span></td>
-              <td className="num">{e.videos}</td>
-              <td className="num" style={{ fontWeight: 700, color: e.posts ? "var(--accent-ink)" : "var(--muted)" }}>{e.posts}</td></tr>
-          ))}
-        </tbody></table></div>}
-      <div className="sec-h"><h2>{T("내 콘텐츠 아카이브")}</h2><span className="hint">{T("최근 게시물 · 클릭하면 재생")}</span></div>
+      <div className="sec-h"><h2>{T("최근 게시물")}</h2><span className="hint">{T("최근 게시물 · 클릭하면 재생")}</span></div>
       <ContentArchive contents={mine} showCreator={false} showBrand={false} compact limit={10} onMore={() => onNav?.("c-content")} />
     </>);
   }
-  if (pane === "c-deals") return <DealList deals={d.deals.filter((x) => x.creatorName === me && !x.droppedAt)} contents={d.contents} readonly />;
-  if (pane === "c-revenue") return <CreatorSettlement d={d} me={me} secReqs={secReqs} />;
+  // PR 안건 + PR 정산 = 한 화면, 위 탭으로 전환
+  if (pane === "c-deals" || pane === "c-revenue") return (<>
+    <div className="subtabs" style={{ marginTop: 0 }}>
+      {([["c-deals", "PR 안건"], ["c-revenue", "PR 정산"]] as const).map(([k, l]) => (
+        <button key={k} className={pane === k ? "active" : ""} onClick={() => onNav?.(k)}>{T(l)}</button>
+      ))}
+    </div>
+    {pane === "c-deals" ? <DealList deals={d.deals.filter((x) => x.creatorName === me && !x.droppedAt)} contents={d.contents} readonly />
+      : <CreatorSettlement d={d} me={me} secReqs={secReqs} />}
+  </>);
   if (pane === "c-content") return <ContentArchive contents={mine} showCreator={false} />;
   if (pane === "c-secondary") return <SecondaryView mode="creator" d={d} scope={me} />;
   if (pane === "c-profile") return <CreatorProfile d={d} me={me} />;
