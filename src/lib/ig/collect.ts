@@ -192,21 +192,40 @@ export async function backfillCreator(admin: SupabaseClient, a: Acct, deadline: 
 }
 
 // ── ⑤ 스크린샷 요청 만들기 / 기한 지난 요청 닫기 ──
+// 시작 스위치: 환경변수 IG_SHOT_START_DATE (YYYY-MM-DD)
+//  - 비어 있으면(또는 형식이 틀리면) 요청을 만들지 않음 (기본 꺼짐)
+//  - 값이 있으면 그 날짜 이후에 게시된 전략 PR 게시물만 대상 (기존 게시물에 한꺼번에 요청이 생기지 않게)
+// 종료된 CC(creators.status가 active가 아니거나 contract_end가 지난 CC)는 제외.
+export function shotStartDate(): string | null {
+  const v = (process.env.IG_SHOT_START_DATE ?? "").trim();
+  return /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(v)) ? v : null;
+}
 export async function syncScreenshotRequests(admin: SupabaseClient, accts: Acct[]) {
   const today = jstToday();
   await admin.from("content_insight_requests").update({ status: "expired" }).eq("status", "requested").lt("due_until", today);
+  const start = shotStartDate();
+  if (!start) return { created: 0, disabled: "IG_SHOT_START_DATE 미설정" };
   const connected = new Set(accts.filter((a) => CONNECTED.includes(a.status)).map((a) => a.creator_id));
+  const from = daysAgo(20) > start ? daysAgo(20) : start;
   const { data: rows } = await admin.from("contents").select("id, creator_id, published_at")
-    .eq("kind", "pr").eq("status", "uploaded").gte("published_at", daysAgo(20)).lte("published_at", daysAgo(7));
-  const todo = (rows ?? []).filter((r) => !connected.has(r.creator_id as string));
-  if (!todo.length) return { created: 0 };
+    .eq("kind", "pr").eq("status", "uploaded").gte("published_at", from).lte("published_at", daysAgo(7));
+  const cand = (rows ?? []).filter((r) => !connected.has(r.creator_id as string));
+  if (!cand.length) return { created: 0, start };
+  // 종료된 CC 제외
+  const ids = [...new Set(cand.map((r) => r.creator_id as string))];
+  const { data: crs } = await admin.from("creators").select("id, status, contract_end").in("id", ids);
+  const activeIds = new Set((crs ?? [])
+    .filter((c) => c.status === "active" && !(c.contract_end && String(c.contract_end).slice(0, 10) < today))
+    .map((c) => c.id as string));
+  const todo = cand.filter((r) => activeIds.has(r.creator_id as string));
+  if (!todo.length) return { created: 0, start };
   const ins = todo.map((r) => ({
     content_id: r.id, creator_id: r.creator_id,
     due_until: new Date(Date.parse(String(r.published_at)) + 21 * DAY).toISOString().slice(0, 10),
   }));
   // 게시물당 1회만: 이미 있으면(건너뜀·만료 포함) 그대로 둠
   const { error } = await admin.from("content_insight_requests").upsert(ins, { onConflict: "content_id", ignoreDuplicates: true });
-  return { created: error ? 0 : ins.length, error: error?.message };
+  return { created: error ? 0 : ins.length, start, error: error?.message };
 }
 
 // ── 매일 자동 작업 본체 ──

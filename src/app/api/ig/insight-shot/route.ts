@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getAdminClient } from "@/lib/supabase/admin";
 import { getCaller } from "@/lib/ig/auth";
-import { utcToday } from "@/lib/ig/collect";
+import { utcToday, shotStartDate } from "@/lib/ig/collect";
 
 // 스크린샷 예비 수단 (연결 안 된 CC의 전략 PR 게시물 D+7)
 // GET  (운영진) → 요청 목록 + 업로드 이미지 임시 주소(1시간)
@@ -19,7 +19,8 @@ export async function GET(req: NextRequest) {
   const { data, error } = await admin.from("content_insight_requests")
     .select("content_id, creator_id, requested_at, due_until, status, image_path, uploaded_at, entered_at")
     .neq("status", "entered").order("requested_at", { ascending: false }).limit(200);
-  if (error) return NextResponse.json({ dbReady: false, items: [] });
+  const startDate = shotStartDate(); // 시작 스위치(IG_SHOT_START_DATE) — 화면에 켜짐/꺼짐 표시용
+  if (error) return NextResponse.json({ dbReady: false, items: [], startDate });
   const ids = (data ?? []).map((r) => r.content_id);
   const { data: cs } = ids.length
     ? await admin.from("contents").select("id, product, permalink, thumbnail_url, published_at").in("id", ids)
@@ -31,7 +32,7 @@ export async function GET(req: NextRequest) {
     if (r.image_path) imageUrl = (await admin.storage.from(BUCKET).createSignedUrl(r.image_path, 3600)).data?.signedUrl ?? null;
     items.push({ ...r, imageUrl, content: cmap.get(r.content_id) ?? null });
   }
-  return NextResponse.json({ dbReady: true, items });
+  return NextResponse.json({ dbReady: true, items, startDate });
 }
 
 export async function POST(req: NextRequest) {

@@ -1239,13 +1239,14 @@ type ShotItem = {
 };
 function InsightShotAdmin({ creators }: { creators: Creator[] }) {
   const [items, setItems] = useState<ShotItem[] | null>(null);
+  const [startDate, setStartDate] = useState<string | null>(null);
   const [form, setForm] = useState<Record<string, Record<string, string>>>({});
   const [saving, setSaving] = useState("");
   const load = useCallback(async () => {
     try {
       const res = await discFetch("/api/ig/insight-shot");
       const j = await res.json().catch(() => ({}));
-      setItems(res.ok ? (j.items ?? []) : []);
+      setItems(res.ok ? (j.items ?? []) : []); setStartDate(res.ok ? (j.startDate ?? null) : null);
     } catch { setItems([]); }
   }, []);
   useEffect(() => { load(); }, [load]);
@@ -1283,6 +1284,7 @@ function InsightShotAdmin({ creators }: { creators: Creator[] }) {
     <div className="card pad" style={{ marginTop: 18 }}>
       <div style={{ fontWeight: 700, fontSize: 14, marginBottom: 4 }}>{T("스크린샷 예비 수단 (연결 안 된 CC의 전략 PR D+7)")}</div>
       <div style={{ fontSize: 12, color: "var(--faint)", marginBottom: 12 }}>
+        <span className={`pill ${startDate ? "p-ok" : "p-plan"}`} style={{ marginRight: 6 }}><span className="d" />{startDate ? `${T("요청 켜짐")} · ${startDate} ${T("이후 게시물")}` : T("요청 꺼짐 (IG_SHOT_START_DATE 미설정)")}</span>
         {T("입력한 숫자는 ‘직접 입력’으로 표시됩니다.")} {T("요청 중")} {open.length}{T("건")}
       </div>
       <div style={{ fontWeight: 600, fontSize: 13, margin: "6px 0" }}>{T("입력 대기")} ({waiting.length})</div>
