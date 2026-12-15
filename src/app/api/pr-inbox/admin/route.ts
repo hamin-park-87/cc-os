@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { getAdminClient } from "@/lib/supabase/admin";
+import { isDisabledUser, DISABLED_MSG } from "@/lib/auth/active";
 
 // PR Inbox 어드민 API — 로그인 세션 Bearer → role=admin 만 허용.
 // GET: 제안 목록(또는 ?msg=<id> 로 원문 1건). PATCH: 상태/담당자 변경.
@@ -14,6 +15,8 @@ async function auth(req: NextRequest) {
   if (!token) return { error: "로그인 필요", status: 401 as const };
   const { data: { user } } = await createClient(url, anonKey).auth.getUser(token);
   if (!user) return { error: "인증 실패", status: 401 as const };
+
+  if (await isDisabledUser(user.id)) return { error: DISABLED_MSG, status: 403 as const };
   const admin = getAdminClient();
   const { data: prof } = await admin.from("profiles").select("role").eq("id", user.id).maybeSingle();
   if (prof?.role !== "admin") return { error: "권한 없음", status: 403 as const };

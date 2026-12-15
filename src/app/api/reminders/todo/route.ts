@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { getAdminClient } from "@/lib/supabase/admin";
 import { sendSlack } from "@/lib/notify";
+import { isDisabledUser, DISABLED_MSG } from "@/lib/auth/active";
 
 export const maxDuration = 60;
 
@@ -13,6 +14,8 @@ export async function POST(req: NextRequest) {
   if (!token) return NextResponse.json({ error: "로그인 필요" }, { status: 401 });
   const { data: { user } } = await createClient(url, anonKey).auth.getUser(token);
   if (!user) return NextResponse.json({ error: "인증 실패" }, { status: 401 });
+
+  if (await isDisabledUser(user.id)) return NextResponse.json({ error: DISABLED_MSG }, { status: 403 });
 
   let admin;
   try { admin = getAdminClient(); } catch { return NextResponse.json({ error: "service role 미설정" }, { status: 500 }); }

@@ -278,7 +278,12 @@ export async function createDealContent(deal: Deal, url: string, creators: Creat
 }
 
 // 계정(profiles) 실데이터 조회 — 관리자만 전체 조회 가능(RLS)
-export interface AccountRow { id: string; email: string; role: string; scope: string; status: string; lastLogin?: string | null }
+export interface AccountRow {
+  id: string; email: string; role: string; scope: string; status: string; lastLogin?: string | null;
+  // 계정·권한 화면용 (서버 /api/account/list 가 채움)
+  displayName?: string | null; creatorName?: string | null; creatorCode?: string | null; creatorDormant?: boolean;
+  brandIds?: string[]; brandNames?: string[]; duplicate?: boolean;
+}
 export async function getAccounts(): Promise<AccountRow[]> {
   if (!isDb()) return [];
   const { data, error } = await getSupabase().from("profiles").select("id, email, role, status, last_login_at");

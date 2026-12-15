@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { getAdminClient } from "@/lib/supabase/admin";
 import ExcelJS from "exceljs";
+import { isDisabledUser, DISABLED_MSG } from "@/lib/auth/active";
 
 export const maxDuration = 60;
 export const runtime = "nodejs";
@@ -17,6 +18,8 @@ export async function GET(req: NextRequest) {
   const anon = createClient(url, anonKey);
   const { data: { user } } = await anon.auth.getUser(token);
   if (!user) return NextResponse.json({ error: "인증 실패" }, { status: 401 });
+
+  if (await isDisabledUser(user.id)) return NextResponse.json({ error: DISABLED_MSG }, { status: 403 });
   const admin = getAdminClient();
   const { data: caller } = await admin.from("profiles").select("role").eq("id", user.id).maybeSingle();
   if (caller?.role !== "admin") return NextResponse.json({ error: "관리자 전용" }, { status: 403 });

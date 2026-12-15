@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { getAdminClient } from "@/lib/supabase/admin";
+import { isDisabledUser, DISABLED_MSG } from "@/lib/auth/active";
 
 export const maxDuration = 60;
 
@@ -15,6 +16,8 @@ export async function POST(req: NextRequest) {
   const anon = createClient(url, anonKey);
   const { data: { user } } = await anon.auth.getUser(token);
   if (!user) return NextResponse.json({ error: "인증 실패" }, { status: 401 });
+
+  if (await isDisabledUser(user.id)) return NextResponse.json({ error: DISABLED_MSG }, { status: 403 });
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   let body: any = {};

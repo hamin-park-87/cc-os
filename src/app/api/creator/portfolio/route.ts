@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { getAdminClient } from "@/lib/supabase/admin";
+import { isDisabledUser, DISABLED_MSG } from "@/lib/auth/active";
 
 // 로그인한 사용자가 특정 크리에이터의 업로드 콘텐츠(포트폴리오)를 조회.
 // 캐스팅/프로필용 — 본인 소속 브랜드가 아니어도 크리에이터의 공개 작업물을 볼 수 있음.
@@ -13,6 +14,8 @@ export async function GET(req: NextRequest) {
   const anon = createClient(url, anonKey);
   const { data: { user } } = await anon.auth.getUser(token);
   if (!user) return NextResponse.json({ error: "인증 실패" }, { status: 401 });
+
+  if (await isDisabledUser(user.id)) return NextResponse.json({ error: DISABLED_MSG }, { status: 403 });
 
   const admin = getAdminClient();
   let creatorId: string | null = null;

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { getAdminClient } from "@/lib/supabase/admin";
+import { isDisabledUser, DISABLED_MSG } from "@/lib/auth/active";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -14,6 +15,8 @@ async function auth(req: NextRequest) {
   if (!token) return { error: "로그인 필요", status: 401 as const };
   const { data: { user } } = await createClient(url, anonKey).auth.getUser(token);
   if (!user) return { error: "인증 실패", status: 401 as const };
+
+  if (await isDisabledUser(user.id)) return { error: DISABLED_MSG, status: 403 as const };
   const admin = getAdminClient();
   const { data: prof } = await admin.from("profiles").select("role").eq("id", user.id).maybeSingle();
   if (prof?.role !== "ahchannel" && prof?.role !== "admin") return { error: "권한 없음", status: 403 as const };
