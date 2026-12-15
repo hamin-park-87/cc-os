@@ -11,5 +11,6 @@ export async function GET() {
     anthropic: !!process.env.ANTHROPIC_API_KEY,
     cronSecret: !!process.env.CRON_SECRET,
     ig: !!(process.env.META_APP_ID || process.env.IG_APP_ID),
+    igDiscovery: !!(process.env.IG_DISCOVERY_USER_ID && process.env.IG_DISCOVERY_TOKEN),
   });
 }
