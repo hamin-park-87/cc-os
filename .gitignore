@@ -10,3 +10,7 @@ npm-debug.log*
 .vercel
 next-env.d.ts
 .claude
+
+# 빌드 임시 파일 · Claude 출력 폴더 (커밋하지 않음)
+*.tsbuildinfo
+Claude outputs/
