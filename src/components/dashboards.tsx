@@ -17,6 +17,7 @@ import { isMaster, displayId } from "@/lib/roles";
 import { T, getLang } from "@/lib/i18n";
 import { BrandBillingView } from "./BrandBilling";
 import { RowMenu, type RowMenuItem } from "./RowMenu";
+import { IgCard, igBucket, startIgConnect, type IgBucket } from "./IgConnect";
 import { loadMyAllocations, ALLOC_LABEL, type Allocation } from "@/lib/billing";
 
 export interface Bundle {
@@ -962,20 +963,83 @@ function useDiscovery() {
   return { info, reload: load };
 }
 
+// IG 연결 상세 (운영진 전용 API: 오류 기록·계정명 불일치 보류). 토큰은 받지 않음.
+type IgAcctDetail = { creator_id: string; status: string; expires_at?: string | null; last_synced_at?: string | null; ig_username?: string | null; fail_count?: number | null; last_error?: string | null; last_error_at?: string | null };
+type IgPending = { creator_id: string; ig_username?: string | null; registered_handle?: string | null; created_at?: string | null };
+type IgDetail = { dbReady: boolean; byCreator: Map<string, IgAcctDetail>; pending: Map<string, IgPending> } | null;
+function useIgDetail() {
+  const [info, setInfo] = useState<IgDetail>(null);
+  const load = useCallback(async () => {
+    const empty = { dbReady: false, byCreator: new Map<string, IgAcctDetail>(), pending: new Map<string, IgPending>() };
+    if (!supabaseConfigured()) { setInfo(empty); return; }
+    try {
+      const res = await discFetch("/api/ig/status");
+      const j = await res.json().catch(() => ({}));
+      if (!res.ok) { setInfo(empty); return; }
+      setInfo({
+        dbReady: !!j.dbReady,
+        byCreator: new Map((j.accounts ?? []).map((r: IgAcctDetail) => [r.creator_id, r])),
+        pending: new Map((j.pending ?? []).map((r: IgPending) => [r.creator_id, r])),
+      });
+    } catch { setInfo(empty); }
+  }, []);
+  useEffect(() => { load(); }, [load]);
+  return { info, reload: load };
+}
+// 핸들 비교용: "@Abc" / "instagram.com/abc/" → "abc"
+const normH = (h?: string | null) => { let s = (h ?? "").trim().toLowerCase(); const m = s.match(/instagram\.com\/([^/?#]+)/); if (m) s = m[1]; return s.replace(/^@+/, "").replace(/\/+$/, ""); };
+// last_error("종류: 원문") → 사람이 읽는 문장
+const IG_ERR: Record<string, string> = {
+  token_invalid: "토큰 무효 (비밀번호 변경·권한 해제 등) — 재연결 필요",
+  permission: "권한 부족 (인사이트 권한 해제 또는 계정 종류 변경)",
+  rate_limit: "Instagram 호출 한도 초과 — 자동으로 다시 시도",
+  network: "Instagram 서버 응답 없음 — 자동으로 다시 시도",
+  unknown: "Instagram 오류",
+};
+function igErrText(raw?: string | null): { text: string; detail: string } | null {
+  if (!raw) return null;
+  const i = raw.indexOf(": ");
+  const kind = i > 0 ? raw.slice(0, i) : "unknown";
+  return { text: T(IG_ERR[kind] ?? IG_ERR.unknown), detail: i > 0 ? raw.slice(i + 2) : raw };
+}
+
 function ConnTable({ creators }: { creators: Creator[] }) {
   const [, setTick] = useState(0);
   const [conn, setConn] = useState<Creator | null>(null);
   const [syncing, setSyncing] = useState<string>("");
-  const [fConn, setFConn] = useState<"" | "connected" | "none" | "disc_fail">("");
+  const [fConn, setFConn] = useState<"" | IgBucket | "mismatch" | "disc_fail">("");
   const { info: disc, reload: reloadDisc } = useDiscovery();
+  const { info: igd, reload: reloadIgd } = useIgDetail();
   const [backfill, setBackfill] = useState<string>(""); // 진행 표시 (예: "3/40")
+  const [copiedId, setCopiedId] = useState("");
   const discTargets = new Set(disc?.targets ?? []);
-  const base = creators.filter((c) => c.status === "active" || c.ig || discTargets.has(c.id));
+  const base = creators.filter((c) => c.status === "active" || c.ig || discTargets.has(c.id) || igd?.pending.has(c.id));
   const discFailed = (c: Creator) => disc?.byCreator.get(c.id)?.ok === false;
-  const isConnected = (c: Creator) => c.ig?.status === "active";
+  // 상태 구분: 곧 만료(expiring)는 요약에서 '끊김' 쪽에 포함(조치 필요)
+  const bucketOf = (c: Creator): IgBucket => { const b = igBucket(c.ig?.status); return b === "expiring" ? "disconnected" : b; };
+  const counts = { connected: 0, disconnected: 0, none: 0, mismatch: 0 } as Record<string, number>;
+  for (const c of base) { counts[bucketOf(c)]++; if (igd?.pending.has(c.id)) counts.mismatch++; }
   const list = base
-    .filter((c) => fConn === "" || (fConn === "disc_fail" ? discFailed(c) : fConn === "connected" ? isConnected(c) : !isConnected(c)))
+    .filter((c) => fConn === "" || (fConn === "disc_fail" ? discFailed(c) : fConn === "mismatch" ? igd?.pending.has(c.id) : bucketOf(c) === fConn))
     .sort(cmpCreatorByCode);
+  function copyConnectLink(c: Creator) {
+    const full = `${window.location.origin}/?ig_connect=${c.id}`;
+    navigator.clipboard?.writeText(full).then(() => { setCopiedId(c.id); setTimeout(() => setCopiedId(""), 2000); });
+  }
+  async function decide(c: Creator, action: "approve" | "reject") {
+    const p = igd?.pending.get(c.id);
+    const q = action === "approve"
+      ? `${c.name}: ${T("연결을 승인하고 등록 핸들을")} @${p?.ig_username ?? ""} ${T("(으)로 바꿀까요?")}`
+      : `${c.name}: ${T("보류된 연결을 거절할까요?")}`;
+    if (!confirm(q)) return;
+    try {
+      const res = await discFetch("/api/ig/status", { method: "POST", body: JSON.stringify({ creatorId: c.id, action }) });
+      const j = await res.json().catch(() => ({}));
+      if (!res.ok) { alert(j.error || res.status); return; }
+      if (action === "approve") { window.location.reload(); return; }
+      reloadIgd();
+    } catch (e) { alert((e as Error).message); }
+  }
   async function sync(c: Creator) {
     setSyncing(c.id);
     try {
@@ -1015,7 +1079,20 @@ function ConnTable({ creators }: { creators: Creator[] }) {
     alert(`${T("과거분 수집")} · ${T("성공")} ${ok} · ${T("조회 실패")} ${failed}` + (stopMsg ? `\n${T("중단")}: ${stopMsg}\n${T("다시 누르면 남은 CC부터 이어서 수집합니다.")}` : ""));
     reloadDisc();
   }
+  const SUMMARY: [typeof fConn, string, string][] = [
+    ["connected", "연결됨", "var(--success)"], ["disconnected", "끊김", "var(--critical)"],
+    ["none", "미연결", "var(--muted)"], ["mismatch", "계정명 불일치", "var(--warning)"],
+  ];
   return (<>
+    <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(130px,1fr))", gap: 10, marginBottom: 18 }}>
+      {SUMMARY.map(([k, lab, color]) => (
+        <button key={k} className="card pad" onClick={() => setFConn(fConn === k ? "" : k)}
+          style={{ textAlign: "left", cursor: "pointer", border: fConn === k ? `2px solid ${color}` : undefined }}>
+          <div style={{ fontSize: 12, color: "var(--muted)" }}>{T(lab)}</div>
+          <div className="num" style={{ fontSize: 24, fontWeight: 700, color: counts[k as string] && k !== "connected" && k !== "none" ? color : undefined }}>{counts[k as string] ?? 0}</div>
+        </button>
+      ))}
+    </div>
     <div className="card pad" style={{ marginBottom: 18 }}>
       <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
         <div style={{ fontWeight: 700, fontSize: 14 }}>{T("공개 데이터 수집 (회사 계정)")}</div>
@@ -1030,38 +1107,48 @@ function ConnTable({ creators }: { creators: Creator[] }) {
         {disc && !disc.configured && <> {T("Vercel 환경변수 IG_DISCOVERY_USER_ID · IG_DISCOVERY_TOKEN 을 넣으면 시작됩니다.")}</>}
       </div>
     </div>
-    <div className="card pad" style={{ marginBottom: 18 }}>
-      <div style={{ fontWeight: 700, fontSize: 14, marginBottom: 10 }}>{T("연동 방법 (4단계)")}</div>
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(180px,1fr))", gap: 12, fontSize: 12.5, color: "var(--muted)" }}>
-        {[T("① 연동 요청 발송"), T("② Instagram 로그인·동의"), T("③ 토큰 저장 (활성)"), T("④ 자동 수집 시작")].map((s) => (
-          <div key={s} style={{ padding: "10px 12px", background: "var(--surface-2)", borderRadius: 9 }}>{s}</div>
-        ))}
-      </div>
-      <div style={{ fontSize: 12, color: "var(--faint)", marginTop: 12 }}>{T("※ Instagram 비즈니스/크리에이터 계정 + Facebook 페이지 연결 필요 · 토큰 60일 만료")}</div>
-      <div style={{ fontSize: 12.5, color: "var(--muted)", marginTop: 8, padding: "8px 10px", background: "var(--accent-weak)", borderRadius: 8 }}>
-        🔄 {T("데이터는 실시간이 아니라 ‘동기화’ 버튼을 누를 때 갱신됩니다 (수동/온디맨드). 아래 ‘마지막 동기화’ 시각을 확인하세요.")}
-      </div>
+    {igd && !igd.dbReady && <div className="note" style={{ marginBottom: 12, fontSize: 12.5, color: "var(--warning)" }}>{T("DB 준비 필요: supabase/ig_insights_v2.sql 실행 전에는 오류 기록·계정명 불일치 확인이 표시되지 않습니다.")}</div>}
+    <div style={{ fontSize: 12, color: "var(--faint)", margin: "0 0 10px" }}>
+      {T("연결 토큰은 매일 자동으로 연장됩니다. 끊김·미연결 CC에게는 ‘연결 링크 복사’로 링크를 보내 주세요 (CC 본인 계정으로 로그인해야 진행됩니다).")}
     </div>
     <div className="filterbar">
       <select value={fConn} onChange={(e) => setFConn(e.target.value as typeof fConn)}>
         <option value="">{T("전체")}</option>
-        <option value="connected">{T("연동됨")}</option>
-        <option value="none">{T("미연동")}</option>
+        <option value="connected">{T("연결됨")}</option>
+        <option value="disconnected">{T("끊김")}</option>
+        <option value="none">{T("미연결")}</option>
+        <option value="mismatch">{T("계정명 불일치")}</option>
         <option value="disc_fail">{T("공개 데이터 조회 실패")}</option>
       </select>
       <span className="count">{list.length}{T("명")}</span>
     </div>
     <div className="tablewrap"><table><thead><tr>
-      <th>{T("번호")}</th><th>{T("크리에이터")}</th><th>{T("IG 핸들")}</th><th>{T("연동일")}</th><th>{T("마지막 동기화")}</th><th>{T("상태")}</th><th>{T("공개 데이터 수집")}</th><th></th>
+      <th>{T("번호")}</th><th>{T("크리에이터")}</th><th>{T("IG 핸들")}</th><th>{T("상태")}</th><th>{T("만료일")}</th><th>{T("마지막 수집")}</th><th>{T("마지막 오류")}</th><th>{T("공개 데이터 수집")}</th><th></th>
     </tr></thead><tbody>
       {list.map((c) => {
         const s = c.ig?.status;
-        const [cls, lab] = s === "active" ? ["p-ok", T("연동됨")] : s === "expired" ? ["p-warn", T("토큰 만료")] : s === "revoked" ? ["p-plan", T("연동 해제")] : ["p-plan", T("미연동")];
+        const det = igd?.byCreator.get(c.id);
+        const pend = igd?.pending.get(c.id);
+        const failDays = det?.fail_count ?? 0;
+        const [cls, lab] = s === "active" ? ["p-ok", T("연결됨")]
+          : s === "error" ? [failDays >= 3 ? "p-crit" : "p-warn", `${T("일시 오류")}${failDays ? ` ${failDays}${T("일째")}` : ""}`]
+          : s === "expiring" ? ["p-warn", T("곧 만료")]
+          : s === "disconnected" || s === "expired" || s === "revoked" ? ["p-crit", T("끊김")]
+          : ["p-plan", T("미연결")];
         const synced = localDT(c.ig?.lastSyncedAt);
-        return (<tr key={c.id}><td className="num" style={{ color: "var(--faint)", fontWeight: 600 }}>{c.code ?? "—"}</td><td><b>{c.name}</b></td><td className="num" style={{ color: "var(--muted)" }}>{c.handle}</td>
-          <td className="num" style={{ color: "var(--muted)" }}>{c.ig?.linkedAt ? String(c.ig.linkedAt).slice(0, 10) : "—"}</td>
+        const err = s === "active" ? null : igErrText(det?.last_error);
+        const needLink = bucketOf(c) !== "connected";
+        return (<tr key={c.id}><td className="num" style={{ color: "var(--faint)", fontWeight: 600 }}>{c.code ?? "—"}</td><td><b>{c.name}</b></td>
+          <td className="num" style={{ color: "var(--muted)" }}>{c.handle}{det?.ig_username && normH(det.ig_username) !== normH(c.handle) && <div style={{ fontSize: 11, color: "var(--warning)" }}>{T("연결 계정")} @{det.ig_username}</div>}</td>
+          <td><div style={{ display: "grid", gap: 4, justifyItems: "start" }}>
+            <span className={`pill ${cls}`}><span className="d" />{lab}</span>
+            {pend && <span className="pill p-warn" style={{ whiteSpace: "normal" }}><span className="d" />{T("계정명 불일치")}: {T("등록")} {pend.registered_handle || "—"} / {T("연결 시도")} @{pend.ig_username}</span>}
+          </div></td>
+          <td className="num" style={{ color: "var(--muted)" }}>{c.ig?.expiresAt ? String(c.ig.expiresAt).slice(0, 10) : "—"}</td>
           <td className="num" style={{ color: synced ? "var(--accent-ink)" : "var(--faint)" }}>{synced ? `✓ ${synced}` : "—"}</td>
-          <td><span className={`pill ${cls}`}><span className="d" />{lab}</span></td>
+          <td style={{ fontSize: 12, maxWidth: 240, whiteSpace: "normal" }}>{err
+            ? <span title={err.detail} style={{ color: "var(--muted)" }}>{err.text}{det?.last_error_at ? <span style={{ color: "var(--faint)" }}> · {localDT(det.last_error_at)}</span> : null}</span>
+            : <span style={{ color: "var(--faint)" }}>—</span>}</td>
           <td style={{ fontSize: 12 }}>{(() => {
             const ds = disc?.byCreator.get(c.id);
             if (!disc?.configured) return <span style={{ color: "var(--faint)" }}>{T("미설정")}</span>;
@@ -1076,8 +1163,11 @@ function ConnTable({ creators }: { creators: Creator[] }) {
             </div>);
           })()}</td>
           <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
-            {s === "active" && <button className="btn acc" style={{ padding: "6px 11px", fontSize: 12, marginRight: 6 }} disabled={syncing === c.id} onClick={() => sync(c)}>{syncing === c.id ? T("동기화 중…") : T("동기화")}</button>}
-            <button className={`btn ${s === "active" ? "" : "acc"}`} style={{ padding: "6px 11px", fontSize: 12 }} onClick={() => setConn(c)}>{s === "active" ? T("재연동") : T("연동하기")}</button></td></tr>);
+            {pend && <><button className="btn acc" style={{ padding: "6px 11px", fontSize: 12, marginRight: 6 }} onClick={() => decide(c, "approve")}>{T("승인")}</button>
+              <button className="btn" style={{ padding: "6px 11px", fontSize: 12, marginRight: 6 }} onClick={() => decide(c, "reject")}>{T("거절")}</button></>}
+            {needLink && <button className="btn acc" style={{ padding: "6px 11px", fontSize: 12, marginRight: 6 }} onClick={() => copyConnectLink(c)}>{copiedId === c.id ? T("복사됨 ✓") : T("연결 링크 복사")}</button>}
+            {s === "active" && <button className="btn" style={{ padding: "6px 11px", fontSize: 12, marginRight: 6 }} disabled={syncing === c.id} onClick={() => sync(c)}>{syncing === c.id ? T("동기화 중…") : T("동기화")}</button>}
+            <button className="btn" style={{ padding: "6px 11px", fontSize: 12 }} onClick={() => setConn(c)}>{bucketOf(c) === "none" ? T("연동하기") : T("재연동")}</button></td></tr>);
       })}
     </tbody></table></div>
     {conn && <ConnModal creator={conn} onClose={() => setConn(null)} onDone={() => setTick((t) => t + 1)} />}
@@ -1085,16 +1175,22 @@ function ConnTable({ creators }: { creators: Creator[] }) {
 }
 
 function ConnModal({ creator, onClose }: { creator: Creator; onClose: () => void; onDone: () => void }) {
-  const startUrl = `/api/ig/start?creator=${creator.id}`;
   const [copied, setCopied] = useState(false);
+  const [busy, setBusy] = useState(false);
   function copyLink() {
-    const full = `${window.location.origin}${startUrl}`;
+    // CC 본인용 링크: 열면 사이트 로그인 → 본인 확인 후에만 Instagram으로 진행
+    const full = `${window.location.origin}/?ig_connect=${creator.id}`;
     navigator.clipboard?.writeText(full).then(() => { setCopied(true); setTimeout(() => setCopied(false), 2000); });
+  }
+  async function start() {
+    setBusy(true);
+    const e = await startIgConnect(creator.id);
+    if (e) { alert(e); setBusy(false); }
   }
   return (
     <Modal title={T("Instagram 계정 연동")} onClose={onClose} width={440}
       footer={<><button className="btn" onClick={copyLink}>{copied ? T("복사됨 ✓") : T("연동 링크 복사")}</button>
-        <button className="btn acc" onClick={() => { window.location.href = startUrl; }}>{T("Instagram 연동 시작")}</button></>}>
+        <button className="btn acc" disabled={busy} onClick={start}>{busy ? T("이동 중…") : T("Instagram 연동 시작")}</button></>}>
       <div className="note" style={{ color: "var(--faint)", fontSize: 12.5, marginBottom: 14 }}>{withCode(creator.name)} · {creator.handle}</div>
       <div style={{ textAlign: "center", padding: "6px 0 12px" }}>
         <div style={{ width: 54, height: 54, borderRadius: 15, margin: "0 auto 12px", background: "linear-gradient(135deg,#F58529,#DD2A7B,#8134AF)" }} />
@@ -1107,7 +1203,7 @@ function ConnModal({ creator, onClose }: { creator: Creator; onClose: () => void
         ))}
       </div>
       <div style={{ fontSize: 12, color: "var(--faint)", marginTop: 12 }}>
-        {T("‘연동 시작’을 누르면 Instagram 로그인·동의 화면으로 이동합니다. 크리에이터 본인이 연동하려면 ‘연동 링크 복사’로 링크를 전달하세요.")}
+        {T("‘연동 시작’을 누르면 Instagram 로그인·동의 화면으로 이동합니다. 크리에이터 본인이 연동하려면 ‘연동 링크 복사’로 링크를 전달하세요. (링크는 CC 본인 계정으로 로그인해야 진행됩니다)")}
       </div>
     </Modal>
   );
@@ -3743,6 +3839,7 @@ export function CreatorView({ pane, d, scope, month = defaultMonth(), onNav }: {
     }
     const brandRows = Object.entries(byBrand).sort((a, b) => a[0].localeCompare(b[0]));
     return (<>
+      <IgCard creator={cr} />
       {remBanner}
       <div className="grid-kpi">
         <Kpi lab={T("팔로워")} val={fmt(cr?.followers ?? 0)} spark={hasTrend ? series.map((v) => v / 1000) : undefined} />

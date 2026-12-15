@@ -5,6 +5,7 @@ import { AppShell } from "@/components/AppShell";
 import { loadSession, clearSession, findAccount, type Session } from "@/lib/auth/session";
 import { supabaseConfigured } from "@/lib/supabase/client";
 import { currentSupabaseSession, supabaseSignOut, onAuthChange } from "@/lib/auth/supabaseAuth";
+import { captureIgLinkParams } from "@/components/IgConnect";
 
 export default function Page() {
   const [session, setSession] = useState<Session | null>(null);
@@ -12,6 +13,7 @@ export default function Page() {
   const [viaSupabase, setViaSupabase] = useState(false);
 
   useEffect(() => {
+    captureIgLinkParams(); // IG 연결 링크(?ig_connect=)·연결 결과(?ig=)를 로그인 전에 보관
     let unsub = () => { };
     (async () => {
       // 1) 실제 Supabase 세션 (프로덕션) — 데모 폴백 없음(사칭 방지)

@@ -52,20 +52,38 @@ export async function longLivedToken(shortToken: string): Promise<{ accessToken:
   return { accessToken: j.access_token, expiresIn: j.expires_in ?? 5184000 };
 }
 
-// 장기 토큰 갱신 (만료 전 재발급)
+// Instagram API 오류 — code(190=토큰 무효 등)·type을 보존해 "끊김"과 "일시 오류"를 구분할 수 있게 함
+export class IgApiError extends Error {
+  code?: number; subcode?: number; type?: string;
+  constructor(message: string, info: { code?: number; subcode?: number; type?: string } = {}) {
+    super(message); this.name = "IgApiError";
+    this.code = info.code; this.subcode = info.subcode; this.type = info.type;
+  }
+}
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function igError(j: any, fallback: string): IgApiError {
+  const e = j?.error ?? {};
+  return new IgApiError(e.message || j?.error_message || fallback, { code: e.code, subcode: e.error_subcode, type: e.type });
+}
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+async function getJson(url: string): Promise<{ ok: boolean; j: any }> {
+  const res = await fetch(url);
+  const j = await res.json().catch(() => ({}));
+  return { ok: res.ok, j };
+}
+
+// 장기 토큰 갱신 (만료 전 재발급). 발급 24시간 이후 + 만료 전에만 가능.
 export async function refreshToken(token: string): Promise<{ accessToken: string; expiresIn: number }> {
   const p = new URLSearchParams({ grant_type: "ig_refresh_token", access_token: token });
-  const res = await fetch(`${GRAPH}/refresh_access_token?${p.toString()}`);
-  const j = await res.json();
-  if (!res.ok || j.error) throw new Error(j.error?.message || "토큰 갱신 실패");
+  const { ok, j } = await getJson(`${GRAPH}/refresh_access_token?${p.toString()}`);
+  if (!ok || j.error || !j.access_token) throw igError(j, "토큰 갱신 실패");
   return { accessToken: j.access_token, expiresIn: j.expires_in ?? 5184000 };
 }
 
 async function g(path: string, params: Record<string, string>) {
   const p = new URLSearchParams(params);
-  const res = await fetch(`${GRAPH}/${API_VERSION}/${path}?${p.toString()}`);
-  const j = await res.json();
-  if (!res.ok || j.error) throw new Error(j.error?.message || `Graph 요청 실패: ${path}`);
+  const { ok, j } = await getJson(`${GRAPH}/${API_VERSION}/${path}?${p.toString()}`);
+  if (!ok || j.error) throw igError(j, `Graph 요청 실패: ${path}`);
   return j;
 }
 

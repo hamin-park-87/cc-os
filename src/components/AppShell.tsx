@@ -6,6 +6,7 @@ import { t, setCurrentLang, type Lang } from "@/lib/i18n";
 import { Avatar } from "./Avatar";
 import { AdminView, BrandView, CreatorView, AhChannelView, type Bundle } from "./dashboards";
 import { Modal, Field, inp } from "./Modal";
+import { IgLinkHandler } from "./IgConnect";
 import { changePassword } from "@/lib/auth/supabaseAuth";
 
 type NavItem = [string, string];               // [key, 중분류 라벨]
@@ -275,6 +276,7 @@ export function AppShell({ session, onLogout }: { session: Session; onLogout: ()
           <button className="iconbtn tb-pc" title="테마" onClick={toggleTheme}>◐</button>
           </div>
         </div>
+        <IgLinkHandler role={session.role} ready={!!d} myCreatorId={session.role === "creator" ? d?.creators.find((x) => x.name === session.scope)?.id : null} />
         <div className={contentClass(pane)}>
           {viewAs && <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "10px 14px", marginBottom: 14, borderRadius: 10, background: "var(--accent-weak)", borderLeft: "3px solid var(--accent)", fontSize: 13 }}>
             <span>🔎 <b>{t(ROLE_LABEL[effRole], lang)}</b> {t("어드민으로 보는 중", lang)}: <b>{viewAs.scope}</b></span>

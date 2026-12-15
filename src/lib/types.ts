@@ -6,7 +6,7 @@ export type CreatorStatus = "active" | "preparing" | "on_hold"; // 활동중/계
 export type ContentStatus = "planned" | "uploaded" | "canceled";
 export type ContentKind = "pr" | "own" | "deal";
 export type VideoStatus = "none" | "pending" | "downloading" | "ready" | "failed";
-export type IgStatus = "active" | "expired" | "revoked";
+export type IgStatus = "active" | "expiring" | "error" | "disconnected" | "expired" | "revoked";
 export type SecondaryScope = "ad_creative" | "sns_regram" | "offline" | "web" | "other";
 export type SecondaryStatus =
   | "requested" | "reviewing" | "creator_confirming" | "approved" | "rejected" | "expired";

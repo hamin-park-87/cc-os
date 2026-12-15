@@ -1,6 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { metaProvider, fetchProfile } from "@/lib/ingest/meta";
 import type { ReelRaw } from "@/lib/ingest/provider";
+import { recordSuccess, recordFailure } from "@/lib/ig/health";
 
 // 크리에이터 1명 동기화 (수동 버튼 + 크론 공용). admin = service_role 클라이언트.
 // opts.maxMetrics: 인사이트를 조회할 최근 콘텐츠 수 (크론은 작게 → 타임아웃 방지)
@@ -9,6 +10,8 @@ export async function syncCreatorData(admin: SupabaseClient, creatorId: string, 
   const { data: acct } = await admin.from("ig_accounts").select("ig_user_id, token").eq("creator_id", creatorId).maybeSingle();
   if (!acct?.token) throw new Error("연동된 인스타 계정이 없습니다");
   const igToken = acct.token as string;
+  // 실패 기록용 (새 칸이 없으면 null → 기본값으로 처리)
+  const { data: acctMeta } = await admin.from("ig_accounts").select("expires_at, fail_count, last_error_at").eq("creator_id", creatorId).maybeSingle();
   const provider = metaProvider(igToken);
   const today = new Date().toISOString().slice(0, 10);
   try {
@@ -19,7 +22,7 @@ export async function syncCreatorData(admin: SupabaseClient, creatorId: string, 
     await admin.from("creator_account_snapshots").upsert(
       { creator_id: creatorId, date: today, followers }, { onConflict: "creator_id,date" });
     // 동기화 시각을 조기에 기록 (이후 미디어 루프가 느려도/중단돼도 최신화 반영)
-    await admin.from("ig_accounts").update({ last_synced_at: new Date().toISOString(), status: "active" }).eq("creator_id", creatorId);
+    await recordSuccess(admin, creatorId, { last_synced_at: new Date().toISOString() });
 
     // 미디어 수집
     const reels = await provider.fetchRecentReels(acct.ig_user_id ?? "");
@@ -51,7 +54,8 @@ export async function syncCreatorData(admin: SupabaseClient, creatorId: string, 
 
     return { followers, contents: reels.length, metrics: metricCount };
   } catch (e) {
-    await admin.from("ig_accounts").update({ status: "expired" }).eq("creator_id", creatorId);
+    // 토큰 무효(190 계열)일 때만 끊김 처리. 그 외는 일시 오류로 기록(연속 실패 일수 +1)
+    await recordFailure(admin, { creator_id: creatorId, ...(acctMeta ?? {}) }, e);
     throw e;
   }
 }

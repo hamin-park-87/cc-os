@@ -1,15 +1,31 @@
 import { NextRequest, NextResponse } from "next/server";
 import { authorizeUrl, igConfig } from "@/lib/ingest/meta";
 import { signState } from "@/lib/ig/state";
+import { getCaller, canConnect } from "@/lib/ig/auth";
 
-// 연동 시작: 크리에이터를 인스타 동의 화면으로 리디렉션.
-// 사용: /api/ig/start?creator=<creator_uuid>
-// ah!channel PR Inbox 용 DM 메시징 권한까지 요청하려면 &messages=1 추가.
+// 연동 시작 — 로그인 필수.
+// GET /api/ig/start?creator=<id> : (예전에 보낸 링크 호환) 바로 Instagram으로 보내지 않고
+//   사이트(/?ig_connect=<id>)로 보냄 → 로그인 후 본인 확인을 거쳐야 진행됨.
+// POST /api/ig/start { creatorId?, messaging? } + Authorization: Bearer
+//   크리에이터: 본인 CC만 (creatorId 생략 시 본인) / 운영진(admin): 모든 CC
+//   → { url } (Instagram 동의 화면 주소) 반환
 export async function GET(req: NextRequest) {
-  const creator = req.nextUrl.searchParams.get("creator");
-  if (!creator) return NextResponse.json({ error: "creator 파라미터 필요" }, { status: 400 });
+  const { appUrl } = igConfig();
+  const creator = req.nextUrl.searchParams.get("creator") ?? "";
+  const q = /^[0-9a-f-]{36}$/i.test(creator) ? `?ig_connect=${creator}` : "";
+  return NextResponse.redirect(`${appUrl}/${q}`);
+}
+
+export async function POST(req: NextRequest) {
   if (!igConfig().configured) return NextResponse.json({ error: "서버에 IG_APP_ID / IG_APP_SECRET 미설정" }, { status: 500 });
-  const messaging = req.nextUrl.searchParams.get("messages") === "1";
-  const url = authorizeUrl(signState(creator), { messaging });
-  return NextResponse.redirect(url);
+  const caller = await getCaller(req).catch(() => null);
+  if (!caller) return NextResponse.json({ error: "login_required" }, { status: 401 });
+  let body: { creatorId?: string; messaging?: boolean } = {};
+  try { body = await req.json(); } catch { /* 빈 본문 허용 */ }
+  const creatorId = body.creatorId || caller.creatorId || "";
+  if (!creatorId) return NextResponse.json({ error: "creator_required" }, { status: 400 });
+  if (!canConnect(caller, creatorId)) return NextResponse.json({ error: "forbidden" }, { status: 403 });
+  // DM 메시징 권한(ah!channel PR Inbox용)은 운영진만 요청 가능
+  const messaging = caller.role === "admin" && !!body.messaging;
+  return NextResponse.json({ url: authorizeUrl(signState(creatorId, caller.userId), { messaging }) });
 }
