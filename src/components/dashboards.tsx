@@ -8,7 +8,7 @@ import { Spark, MiniSpark, Donut, Bars } from "./charts";
 import { fmt, kfmt, yen, engRate, monthOf, contentMonth, CREATOR_STATUS_LABEL, registerCreatorCodes, withCode, creatorCode, localDT, canonicalIgUrl } from "@/lib/format";
 import { UNIT_PRICE, ALL_BRANDS, BRAND_COLOR, accounts as ACCOUNTS } from "@/lib/data/seed";
 import { supabaseConfigured, getSupabase } from "@/lib/supabase/client";
-import { saveCreator, deleteCreator, patchCreator, setCreatorDormant, saveDeal, deleteDeal, setDealStep, setAssignment, createDealContent, saveBrand, deleteBrand, getBrandProducts, addBrandProduct, deleteBrandProduct, getProductAssignments, setProductAssignment, getSecondaryRequests, createSecondaryRequest, setSecondaryStatus, setSecondaryAdCode, setCreatorConsent, tagContentBrand, getAccounts, type AccountRow, setBrandMonthly, createPlannedContent, updateContentSchedule, updateDealSchedule, deleteContent, uploadAttachment, patchContentFields, getOrientSheets, addOrientSheet, deleteOrientSheet, getFeedback, getFeedbackFull, saveFeedback, type FeedbackAttachment, bulkShip, getAccountSeries, getAudience, exportDealsXlsx, getDealShareUrl, logManualDealStep, autoAdvanceDealStep, setDealDropped } from "@/lib/data/writes";
+import { saveCreator, deleteCreator, patchCreator, setCreatorDormant, saveDeal, deleteDeal, setDealStep, setAssignment, createDealContent, saveBrand, deleteBrand, getBrandProducts, addBrandProduct, deleteBrandProduct, getProductAssignments, setProductAssignment, getSecondaryRequests, createSecondaryRequest, setSecondaryStatus, setSecondaryAdCode, setCreatorConsent, tagContentBrand, getAccounts, type AccountRow, setBrandMonthly, createPlannedContent, updateContentSchedule, updateDealSchedule, deleteContent, uploadAttachment, patchContentFields, getOrientSheets, addOrientSheet, deleteOrientSheet, translateOrientSheet, translateAllOrientSheets, getFeedback, getFeedbackFull, saveFeedback, type FeedbackAttachment, bulkShip, getAccountSeries, getAudience, exportDealsXlsx, getDealShareUrl, logManualDealStep, autoAdvanceDealStep, setDealDropped } from "@/lib/data/writes";
 import { DEAL_STEP, type StepTrigger } from "@/lib/deals/step";
 import type { SecondaryReq, SecondaryScope, OrientSheet, Client } from "@/lib/types";
 import { getClients, saveClient, deleteClient } from "@/lib/data/writes";
@@ -20,6 +20,7 @@ import { RowMenu, type RowMenuItem } from "./RowMenu";
 import { IgCard, InsightShotRequests, igBucket, startIgConnect, type IgBucket } from "./IgConnect";
 import { loadMyAllocations, ALLOC_LABEL, type Allocation } from "@/lib/billing";
 import { ScorecardView } from "./Scorecard";
+import { OrientCard, orientText } from "./OrientCard";
 
 export interface Bundle {
   brands: Brand[]; creators: Creator[]; contents: Content[];
@@ -3428,8 +3429,8 @@ function OrientBanner({ month, brandName }: { month: string; brandName?: string 
         {list.slice(0, 5).map((r) => (
           <div key={r.id} style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 12.5, flexWrap: "wrap" }}>
             <span className="chip"><span className="sw" style={{ background: BRAND_COLOR[r.brandName] ?? "var(--surface-3)" }} />{r.brandName}</span>
-            <b>{r.title}</b>
-            {r.description && <span style={{ color: "var(--muted)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", maxWidth: 320 }}>· {r.description}</span>}
+            <b>{orientText(r).title}</b>
+            {r.description && <span style={{ color: "var(--muted)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", maxWidth: 320 }}>· {orientText(r).desc}</span>}
             {r.fileUrl && <a className="btn sm" href={r.fileUrl} target="_blank" rel="noreferrer" style={{ marginLeft: "auto", padding: "3px 9px", fontSize: 11.5 }}>⬇ {T("파일")}</a>}
           </div>
         ))}
@@ -3531,6 +3532,7 @@ function OrientSheets({ d, mode, scope, scopes, month }: { d: Bundle; mode: "adm
   const [fMonth, setFMonth] = useState(month);
   const [fBrand, setFBrand] = useState("");
   const [busy, setBusy] = useState(false);
+  const [trBusy, setTrBusy] = useState(false);
   const [form, setForm] = useState({ brand: scope ?? brandNames[0] ?? d.brands[0]?.name ?? "", ym: month, title: "", desc: "" });
   const [file, setFile] = useState<File | null>(null);
   const canUpload = mode === "admin" || mode === "brand";
@@ -3548,12 +3550,26 @@ function OrientSheets({ d, mode, scope, scopes, month }: { d: Bundle; mode: "adm
     try {
       let url = "", fname = "";
       if (file) { url = await uploadAttachment(file, "orient"); fname = file.name; }
-      await addOrientSheet(mode === "brand" ? (scope ?? (brandNames.includes(form.brand) ? form.brand : brandNames[0])) : form.brand, form.ym, form.title.trim(), form.desc.trim(), url, fname, d.brands);
+      const id = await addOrientSheet(mode === "brand" ? (scope ?? (brandNames.includes(form.brand) ? form.brand : brandNames[0])) : form.brand, form.ym, form.title.trim(), form.desc.trim(), url, fname, d.brands);
       setForm((f) => ({ ...f, title: "", desc: "" })); setFile(null); load();
+      // 저장 후 자동 번역(한국어↔일본어). 실패해도 저장은 끝난 상태 → 원문만 표시
+      if (id) { setTrBusy(true); await translateOrientSheet(id); setTrBusy(false); load(); }
     } catch (e) { alert(T("업로드 실패: ") + (e as Error).message); }
     setBusy(false);
   }
   async function del(id: string) { if (!confirm(T("이 오리엔시트를 삭제할까요?"))) return; try { await deleteOrientSheet(id); load(); } catch (e) { alert(T("삭제 실패: ") + (e as Error).message); } }
+  async function retranslate(id: string) { setTrBusy(true); const ok = await translateOrientSheet(id); setTrBusy(false); if (!ok) alert(T("번역하지 못했어요. 잠시 후 다시 시도해주세요.")); load(); }
+  async function translateAll() {
+    setTrBusy(true);
+    try {
+      const r = await translateAllOrientSheets();
+      alert(`${T("번역 완료")} ${r.done}${T("건")}` + (r.failed ? ` · ${T("실패")} ${r.failed}${T("건")}` : "") + (r.remaining ? ` · ${T("남은 건")} ${r.remaining}${T("건 (한 번 더 눌러주세요)")}` : ""));
+    } catch (e) { alert(T("번역 실패: ") + (e as Error).message); }
+    setTrBusy(false); load();
+  }
+  const untranslated = (rows ?? []).filter((r) => !r.trStatus).length;
+  // 대상 CC = 그 달 그 브랜드에 배정된 CC 이름
+  const targetsOf = (r: OrientSheet) => d.assignments.filter((a) => a.brandId === r.brandName && a.yearMonth === r.yearMonth && a.quota > 0).map((a) => a.creatorId);
 
   const stIn = { fontFamily: "var(--body)", fontSize: 13, padding: "8px 11px", borderRadius: 9, border: "1px solid var(--border-strong)", background: "var(--surface)", color: "var(--ink)" } as const;
   return (<>
@@ -3568,8 +3584,8 @@ function OrientSheets({ d, mode, scope, scopes, month }: { d: Bundle; mode: "adm
       </div>
       <textarea style={{ ...stIn, width: "100%", minHeight: 64, resize: "vertical", marginBottom: 8 }} placeholder={T("표현 가이드·요청사항 (제품을 어떻게 표현했으면 하는지)")} value={form.desc} onChange={(e) => setForm((f) => ({ ...f, desc: e.target.value }))} />
       <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-        <input type="file" accept=".xlsx,.xls,.csv,.pdf,.ppt,.pptx,.doc,.docx,image/*" onChange={(e) => setFile(e.target.files?.[0] ?? null)} style={{ fontSize: 12 }} />
-        <button className="btn acc" disabled={busy} onClick={upload} style={{ marginLeft: "auto" }}>{busy ? T("업로드 중…") : T("업로드")}</button>
+        <input type="file" accept=".xlsx,.xlsm,.xls,.csv,.pdf,.ppt,.pptx,.doc,.docx,image/*" onChange={(e) => setFile(e.target.files?.[0] ?? null)} style={{ fontSize: 12 }} />
+        <button className="btn acc" disabled={busy || trBusy} onClick={upload} style={{ marginLeft: "auto" }}>{busy ? T("업로드 중…") : trBusy ? T("번역 중…") : T("업로드")}</button>
       </div>
     </div>}
 
@@ -3577,23 +3593,17 @@ function OrientSheets({ d, mode, scope, scopes, month }: { d: Bundle; mode: "adm
       <select value={fMonth} onChange={(e) => setFMonth(e.target.value)}><option value="">{T("전체 기간")}</option>{ASSIGN_MONTHS.map((m) => <option key={m} value={m}>{m.slice(0, 4)}. {+m.slice(5)}{T("월")}</option>)}</select>
       {mode !== "brand" && <select value={fBrand} onChange={(e) => setFBrand(e.target.value)}><option value="">{T("전체 브랜드")}</option>{d.brands.map((b) => <option key={b.id} value={b.name}>{b.name}</option>)}</select>}
       <span className="count">{list.length}{T("건")}</span>
+      {mode === "admin" && untranslated > 0 && <button className="btn sm" disabled={trBusy} onClick={translateAll} title={T("한국어↔일본어 자동 번역이 아직 없는 오리엔시트를 번역합니다")}>{trBusy ? T("번역 중…") : `🌐 ${T("기존 등록분 번역")} (${untranslated})`}</button>}
     </div>
 
     {rows === null ? <div className="placeholder">{T("불러오는 중…")}</div> : !list.length ? <div className="placeholder">{T("등록된 오리엔시트가 없어요.")}</div> :
       <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
         {list.map((r) => (
-          <div key={r.id} className="card pad">
-            <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
-              <span className="chip"><span className="sw" style={{ background: BRAND_COLOR[r.brandName] ?? "var(--surface-3)" }} />{r.brandName}</span>
-              <span style={{ color: "var(--faint)", fontSize: 12 }}>{r.yearMonth}</span>
-              <b style={{ fontSize: 14 }}>{r.title}</b>
-              <span style={{ marginLeft: "auto", display: "flex", gap: 8 }}>
-                {r.fileUrl && <a className="btn sm" href={r.fileUrl} target="_blank" rel="noreferrer">⬇ {r.fileName || T("파일")}</a>}
-                {(mode === "admin" || mode === "brand") && <button className="btn sm" style={{ color: "var(--critical)", borderColor: "var(--critical)" }} onClick={() => del(r.id)}>{T("삭제")}</button>}
-              </span>
-            </div>
-            {r.description && <div style={{ marginTop: 10, fontSize: 13, lineHeight: 1.6, whiteSpace: "pre-wrap", color: "var(--muted)", background: "var(--surface-2)", borderRadius: 9, padding: "10px 12px" }}>{r.description}</div>}
-          </div>
+          <OrientCard key={r.id} r={r} color={BRAND_COLOR[r.brandName]} targets={targetsOf(r)}
+            menu={mode === "admin" || mode === "brand" ? [
+              r.trStatus === "failed" && { label: "🌐 " + T("번역 다시 하기"), onClick: () => retranslate(r.id), disabled: trBusy },
+              { label: T("삭제"), danger: true, onClick: () => del(r.id) },
+            ] : []} />
         ))}
       </div>}
     <div style={{ fontSize: 12, color: "var(--faint)", marginTop: 10 }}>{T("브랜드가 업로드하면 관리자·크리에이터가 즉시 확인합니다. 제작 일정과 함께 활용하세요.")}</div>
