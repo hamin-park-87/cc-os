@@ -61,7 +61,8 @@ const mapDeal = (r: Row, cName: Map<string, string>): Deal => ({
   manager: r.manager, source: r.source, type: r.type, brief: r.brief, fee: Number(r.fee ?? 0),
   tax: r.tax != null ? Number(r.tax) : null,
   secondaryFee: r.secondary_fee != null ? Number(r.secondary_fee) : null,
-  shareCompany: r.share_company, shareCreator: r.share_creator, dueDate: r.due_date, uploadDate: r.upload_date,
+  // creator_deals(크리에이터용 보기)에는 share_company가 없음 → 본인 쉐어로부터 계산(화면에는 운영진만 표시)
+  shareCompany: r.share_company ?? (r.share_creator != null ? 100 - Number(r.share_creator) : 50), shareCreator: r.share_creator ?? 50, dueDate: r.due_date, uploadDate: r.upload_date,
   step: r.step, contentId: r.content_id, sched: r.sched ?? {},
   receivedDate: r.received_date, paymentDue: r.payment_due, paidDate: r.paid_date, invoiceFile: r.invoice_file,
   registeredBy: r.registered_by, createdAt: r.created_at, prSeq: r.pr_seq, shareToken: r.share_token,
@@ -109,6 +110,16 @@ async function qCreators(): Promise<Row[]> {
   for (const r of full) byId.set(r.id, r); // 전체 칸이 있는 행이 우선
   return [...byId.values()];
 }
+// PR 안건: deals 표(관리자=전체) + creator_deals 보기(크리에이터=본인 안건, 화면에 필요한 칸만)를 합침.
+// creator_deals_view.sql 실행 후 크리에이터는 deals를 직접 못 읽고, 내부 칸(다음 할 일·차례·회사 몫·스레드 링크·브리프 등)이
+// 빠진 보기만 받음. (보기가 아직 없으면 빈 목록으로 넘어가 지금처럼 deals만 사용)
+async function qDeals(): Promise<Row[]> {
+  const [full, mine] = await Promise.all([q("deals"), q("creator_deals")]);
+  const byId = new Map<string, Row>();
+  for (const r of mine) byId.set(r.id, r);
+  for (const r of full) byId.set(r.id, r); // 전체 칸이 있는 행이 우선(운영진)
+  return [...byId.values()];
+}
 // IG 연동 상태: 접속 토큰(token)은 화면에 필요 없으므로 가져오지 않음
 const IG_COLS = "creator_id,status,linked_at,expires_at,last_synced_at";
 
@@ -127,7 +138,7 @@ export const supabaseProvider: DataProvider = {
     return rows.map((r) => mapContent(r, bName, cName, latest.get(r.id) ?? {}));
   },
   async deals() {
-    const [rows, creators] = await Promise.all([q("deals"), qCreators()]);
+    const [rows, creators] = await Promise.all([qDeals(), qCreators()]);
     const cName = new Map(creators.map((c) => [c.id, c.name]));
     return rows.map((r) => mapDeal(r, cName));
   },
@@ -152,7 +163,7 @@ export const supabaseProvider: DataProvider = {
     const [brandRows, creatorRows, igs, contentRows, metrics, dealRows, contractRows, assignRows] = await Promise.all([
       q("brands"), qCreators(), q("ig_accounts", IG_COLS),
       q("contents", CONTENT_COLS), qSnaps(),
-      q("deals"), q("contracts"), q("assignments"),
+      qDeals(), q("contracts"), q("assignments"),
     ]);
     const bName = new Map(brandRows.map((b) => [b.id, b.name]));
     const cName = new Map(creatorRows.map((c) => [c.id, c.name]));
