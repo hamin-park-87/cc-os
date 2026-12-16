@@ -244,6 +244,13 @@ export interface OrientSheet {
   fileUrl?: string | null;
   fileName?: string | null;
   createdAt?: string | null;
+  // 자동 번역 (orient_translate.sql 실행 전이면 비어 있음 → 원문만 표시)
+  srcLang?: "ko" | "ja" | "other" | null;
+  titleKo?: string | null;
+  titleJa?: string | null;
+  descriptionKo?: string | null;
+  descriptionJa?: string | null;
+  trStatus?: "done" | "failed" | null;
 }
 
 export interface Account {

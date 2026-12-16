@@ -364,17 +364,53 @@ export async function getSecondaryRequests(): Promise<SecondaryReq[]> {
 }
 // 오리엔시트(브리프)
 import type { OrientSheet } from "@/lib/types";
+// 내 PC 연습용(예시 데이터) 모드에서 화면 모양을 확인하기 위한 예시 오리엔시트
+const SAMPLE_CSV = "data:text/csv;charset=utf-8," + encodeURIComponent("항목,내용\n제품,비건 클렌징 오일\n필수 컷,텍스처·세안 후 피부\n해시태그,#샘플 #클렌징 #PR\n");
+const MOCK_ORIENT: OrientSheet[] = [
+  { id: "mock-o1", brandName: "abib", yearMonth: "2026-08", title: "8월 신제품 클렌징 오일 릴스 오리엔", description: "제품의 부드러운 텍스처가 잘 보이도록 손등 클로즈업을 꼭 넣어주세요.\n- 세안 후 피부결이 보이는 컷\n- 해시태그: #abib #클렌징오일 #PR",
+    fileUrl: "/samples/orient-sample.xlsx", fileName: "2026年8月_abib_クレンジングオイル_オリエンシート_最終版_v3.xlsx", createdAt: "2026-07-25",
+    srcLang: "ko", titleKo: "8월 신제품 클렌징 오일 릴스 오리엔", titleJa: "8月新製品 クレンジングオイル リール オリエン",
+    descriptionKo: null, descriptionJa: "製品のなめらかなテクスチャーがよく見えるよう、手の甲のクローズアップを必ず入れてください。\n- 洗顔後の肌のきめが見えるカット\n- ハッシュタグ: #abib #クレンジングオイル #PR", trStatus: "done" },
+  { id: "mock-o2", brandName: "amuse", yearMonth: "2026-08", title: "リップティント 秋カラー訴求", description: "秋らしい落ち着いたトーンで、塗る前後の比較を入れてください。",
+    fileUrl: SAMPLE_CSV, fileName: "amuse_autumn_tint.csv", createdAt: "2026-07-28",
+    srcLang: "ja", titleKo: "립틴트 가을 컬러 소구", titleJa: "リップティント 秋カラー訴求", descriptionKo: "가을다운 차분한 톤으로, 바르기 전후 비교를 넣어주세요.", descriptionJa: null, trStatus: "done" },
+  { id: "mock-o3", brandName: "vidivici", yearMonth: "2026-08", title: "クッションファンデ 使用感レビュー", description: null, fileUrl: null, fileName: null, createdAt: "2026-07-29", trStatus: null },
+];
 export async function getOrientSheets(): Promise<OrientSheet[]> {
-  if (!isDb()) return [];
-  const { data, error } = await getSupabase().from("orient_sheets")
-    .select("id, year_month, title, description, file_url, file_name, created_at, brands(name)")
-    .order("created_at", { ascending: false });
+  if (!isDb()) return MOCK_ORIENT;
+  const BASE = "id, year_month, title, description, file_url, file_name, created_at, brands(name)";
+  const TR = ", src_lang, title_ko, title_ja, description_ko, description_ja, tr_status";
+  // 번역 칸(orient_translate.sql) 포함 조회 → 칸이 없으면(SQL 실행 전) 기본 칸만
+  const sel = (cols: string) => getSupabase().from("orient_sheets").select(cols).order("created_at", { ascending: false });
+  let res = await sel(BASE + TR);
+  if (res.error) res = await sel(BASE);
+  const { data, error } = res;
   if (error) { console.warn("[orient]", error.message); return []; }
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   return (data ?? []).map((r: any): OrientSheet => ({
     id: r.id, brandName: r.brands?.name ?? "—", yearMonth: r.year_month ?? "", title: r.title,
     description: r.description, fileUrl: r.file_url, fileName: r.file_name, createdAt: r.created_at,
+    srcLang: r.src_lang ?? null, titleKo: r.title_ko ?? null, titleJa: r.title_ja ?? null,
+    descriptionKo: r.description_ko ?? null, descriptionJa: r.description_ja ?? null, trStatus: r.tr_status ?? null,
   }));
+}
+// 오리엔시트 문구 자동 번역 요청 (서버에서 AI 번역 후 저장). 실패해도 예외 없이 false — 저장은 이미 끝난 상태.
+async function orientApi(body: object): Promise<Response | null> {
+  if (!isDb()) return null;
+  const { data: { session } } = await getSupabase().auth.getSession();
+  if (!session) return null;
+  return fetch("/api/orient/translate", { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${session.access_token}` }, body: JSON.stringify(body) });
+}
+export async function translateOrientSheet(id: string): Promise<boolean> {
+  try { const r = await orientApi({ id }); return !!r && r.ok && !!(await r.json()).ok; } catch { return false; }
+}
+// 기존 등록분 일괄 번역 (관리자) — 1회 최대 20건
+export async function translateAllOrientSheets(): Promise<{ done: number; failed: number; remaining: number }> {
+  const r = await orientApi({ all: true });
+  if (!r) throw new Error("db off");
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || String(r.status));
+  return j;
 }
 // 반환: 생성된 오리엔시트 id
 export async function addOrientSheet(brandName: string, yearMonth: string, title: string, description: string, fileUrl: string, fileName: string, brands: { id: string; name: string }[]): Promise<string | null> {
