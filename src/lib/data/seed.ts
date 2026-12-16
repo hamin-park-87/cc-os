@@ -7,8 +7,16 @@ export const BRAND_COLOR: Record<string, string> = {
 export const UNIT_PRICE = 500000;
 export const TODAY = "2026-08-23";
 
+// 예시 계약 정보 (계약 카드·종료 브랜드 숨김 확인용)
+const BRAND_SAMPLE: Record<string, Partial<Brand>> = {
+  abib: { brandType: "paid", contractStart: "2026-04", contractEnd: "2026-10", monthlyQuota: 5, monthlyAmount: 500000, contractDocUrl: "https://drive.google.com/", contractVerifiedAt: "2026-12-10T09:00:00Z", contractVerifiedBy: "yuta@81degree.com" },
+  naming: { brandType: "paid", contractStart: "2026-05", contractEnd: "2026-10", monthlyQuota: 3, monthlyAmount: 300000, contractDocUrl: null },
+  amuse: { brandType: "paid", contractStart: "2026-06", contractEnd: null, monthlyQuota: 3, monthlyAmount: 330000, contractDocUrl: "https://drive.google.com/" },
+  vidivici: { brandType: "kogs", contractStart: "2026-07", contractEnd: null, monthlyQuota: 2, contractDocUrl: null },
+  whipped: { brandType: "spot", contractStart: "2026-08", contractEnd: "2026-11", monthlyQuota: 1, monthlyAmount: 150000, contractDocUrl: null },
+};
 export const brands: Brand[] = ALL_BRANDS.map((n) => ({
-  id: n, name: n, aliases: [], color: BRAND_COLOR[n], domainAllowlist: [],
+  id: n, name: n, aliases: [], color: BRAND_COLOR[n], domainAllowlist: [], contractVerifiedAt: null, contractVerifiedBy: null, ...BRAND_SAMPLE[n],
 }));
 
 const c = (o: Partial<Creator> & { name: string }): Creator => ({
@@ -44,7 +52,12 @@ creators.forEach((cr) => {
   const r10 = (n: number) => Math.round(n / 10000) * 10000;
   cr.rates = { reels, secondary: r10(reels * 0.6), offline: r10(reels * 0.9), etc: 0 };
   if (cr.monthlyQuota == null) cr.monthlyQuota = null;
+  // 계약 카드 기본값 (비어 있음 = 「契約書リンクなし」)
+  Object.assign(cr, { contractSignedOn: null, prCap: null, shiftPerWeek: null, shiftRemote: null, fixedCostTax: null, contractDocUrl: null, contractVerifiedAt: null, contractVerifiedBy: null });
 });
+// 예시: hina = 照合済み, merumi = 照合が必要 + まもなく満了
+Object.assign(creators.find((x) => x.name === "hina") ?? {}, { contractSignedOn: "2026-03-25", contractDate: "2026-04-01", contractEnd: "2027-03-31", monthlyQuota: 8, prCap: 2, shiftPerWeek: 2, shiftRemote: true, fixedCost: 120000, fixedCostTax: "excl", payCycle: "翌月末", contractDocUrl: "https://drive.google.com/", contractVerifiedAt: "2026-12-12T09:00:00Z", contractVerifiedBy: "yuta@81degree.com" });
+Object.assign(creators.find((x) => x.name === "merumi") ?? {}, { contractSignedOn: "2025-12-20", contractDate: "2026-01-01", contractEnd: new Date(Date.now() + 20 * 86400000).toLocaleDateString("sv-SE"), prCap: 3, shiftPerWeek: 3, shiftRemote: false, fixedCostTax: "incl", payCycle: "翌月10日", contractDocUrl: "https://drive.google.com/" });
 
 const ct = (o: Partial<Content> & { id: string; creatorName: string; product: string }): Content => ({
   brandName: o.brandId ?? o.client ?? "", creatorId: o.creatorName!, kind: "pr", status: "planned",
@@ -71,14 +84,15 @@ export const contracts: Contract[] = ALL_BRANDS.map((b) => ({
   quota: { abib: 5, naming: 4, amuse: 3, vidivici: 2, whipped: 2 }[b] ?? 3, unitPrice: UNIT_PRICE,
 }));
 
-const asg = (brandId: string, creatorId: string, quota: number): Assignment =>
-  ({ id: `${brandId}|${creatorId}`, brandId, creatorId, yearMonth: "2026-08", quota });
+const asg = (brandId: string, creatorId: string, quota: number, yearMonth = "2026-08"): Assignment =>
+  ({ id: `${brandId}|${creatorId}|${yearMonth}`, brandId, creatorId, yearMonth, quota });
 export const assignments: Assignment[] = [
   asg("abib", "hina", 2), asg("abib", "merumi", 2), asg("abib", "rui", 1),
   asg("naming", "momo", 2), asg("naming", "hina", 1),
   asg("amuse", "kyoka", 2), asg("amuse", "momo", 1),
   asg("vidivici", "chihiro", 1), asg("vidivici", "hina", 1),
   asg("whipped", "rui", 1),
+  asg("amuse", "hina", 2, "2026-12"), asg("whipped", "kyoka", 1, "2026-12"), // 12월: whipped는 11월 종료지만 배정이 있어 표시됨
 ];
 
 // 예시 데이터용 진행 관리 값 — 오늘 기준 상대 날짜(멈춤 점·기한 색이 보이도록)

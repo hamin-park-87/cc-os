@@ -21,6 +21,9 @@ import { IgCard, InsightShotRequests, igBucket, startIgConnect, type IgBucket } 
 import { loadMyAllocations, ALLOC_LABEL, type Allocation } from "@/lib/billing";
 import { ScorecardView } from "./Scorecard";
 import { OrientCard, orientText } from "./OrientCard";
+import { CreatorContractCard, BrandContractCard, ContractStatePill } from "./ContractCard";
+import { BrandSelect, splitBrands } from "./BrandSelect";
+import { brandActiveIn } from "@/lib/contracts";
 
 export interface Bundle {
   brands: Brand[]; creators: Creator[]; contents: Content[];
@@ -409,7 +412,7 @@ function RosterTable({ creators, full, contents }: { creators: Creator[]; full?:
     </div>}
     <div className="tablewrap"><table><thead><tr>
       {full && <th style={{ width: 34 }}><input type="checkbox" checked={allChecked} onChange={toggleAll} aria-label={T("전체 선택")} /></th>}
-      <th>{T("번호")}</th><th>{T("크리에이터")}</th><th>SNS</th><th>{T("팔로워")}</th><th>{T("상태")}</th><th>{T("카테고리")}</th>{full && <><th>{T("월 계약수량")}</th><th></th></>}
+      <th>{T("번호")}</th><th>{T("크리에이터")}</th><th>SNS</th><th>{T("팔로워")}</th><th>{T("상태")}</th><th>{T("카테고리")}</th>{full && <><th>{T("월 계약수량")}</th><th>{T("계약서")}</th><th></th></>}
     </tr></thead><tbody>
       {list.map((c) => (
         <tr key={c.id} style={{ ...(full && sel.has(c.id) ? { background: "var(--accent-weak)" } : {}), ...(c.dormant ? { opacity: 0.55 } : {}) }}>
@@ -423,15 +426,18 @@ function RosterTable({ creators, full, contents }: { creators: Creator[]; full?:
           <td>{statusPill(c.status)}</td>
           <td>{c.category ?? "—"}</td>
           {full && <><td className="num">{c.monthlyQuota ?? "—"}</td>
+            <td style={{ cursor: "pointer" }} onClick={() => setDetail(c)}><ContractStatePill x={c} end={c.contractEnd} /></td>
             <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
-              <button className="btn" style={{ padding: "6px 11px", fontSize: 12, marginRight: 6 }} onClick={() => setDetail(c)}>{T("상세")}</button>
-              <button className="btn" style={{ padding: "6px 11px", fontSize: 12, marginRight: 6 }} onClick={() => setEdit(c)}>{T("수정")}</button>
-              <button className="btn" style={{ padding: "6px 11px", fontSize: 12, color: c.dormant ? "var(--accent-ink)" : "var(--muted)" }} onClick={() => toggleDormant(c)}>{c.dormant ? T("휴면 해제") : T("휴면 처리")}</button></td></>}
+              <button className="btn" style={{ padding: "6px 11px", fontSize: 12, marginRight: 2 }} onClick={() => setDetail(c)}>{T("상세")}</button>
+              <RowMenu items={[
+                { label: T("수정"), onClick: () => setEdit(c) },
+                { label: c.dormant ? T("휴면 해제") : T("휴면 처리"), onClick: () => toggleDormant(c) },
+              ]} /></td></>}
         </tr>
       ))}
     </tbody></table></div>
     {edit !== undefined && <CreatorEditModal creator={edit} all={creators} onClose={() => setEdit(undefined)} onSaved={() => setTick((t) => t + 1)} />}
-    {detail && <CreatorDetailModal creator={detail} contents={contents ?? []} onClose={() => setDetail(null)} onEdit={() => { setEdit(detail); setDetail(null); }} />}
+    {detail && <CreatorDetailModal creator={detail} contents={contents ?? []} onClose={() => setDetail(null)} onEdit={() => { setEdit(detail); setDetail(null); }} onSaved={() => setTick((t) => t + 1)} />}
     {bulk && <BulkCreatorModal all={creators} onClose={() => setBulk(false)} onSaved={() => setTick((t) => t + 1)} />}
   </>);
 }
@@ -488,7 +494,7 @@ function DRow({ k, v }: { k: string; v?: React.ReactNode }) {
     <span style={{ color: "var(--faint)", minWidth: 128, flexShrink: 0 }}>{k}</span>
     <span style={{ flex: 1, wordBreak: "break-word" }}>{v ?? "—"}</span></div>;
 }
-function CreatorDetailModal({ creator: c, contents, onClose, onEdit }: { creator: Creator; contents: Content[]; onClose: () => void; onEdit: () => void }) {
+function CreatorDetailModal({ creator: c, contents, onClose, onEdit, onSaved }: { creator: Creator; contents: Content[]; onClose: () => void; onEdit: () => void; onSaved?: () => void }) {
   const [tab, setTab] = useState<"info" | "insight">("info");
   const [ai, setAi] = useState<{ t: string; s: string }[] | null>(null);
   const mine = contents.filter((x) => x.creatorName === c.name);
@@ -511,8 +517,9 @@ function CreatorDetailModal({ creator: c, contents, onClose, onEdit }: { creator
     setAi(cards);
   }
   return (
-    <Modal title={T("크리에이터 상세")} onClose={onClose} width={560}
+    <Modal title={T("크리에이터 상세")} onClose={onClose} width={620}
       footer={<><button className="btn" onClick={onClose}>{T("닫기")}</button><button className="btn acc" onClick={onEdit}>{T("수정")}</button></>}>
+      <CreatorContractCard creator={c} onSaved={onSaved} />
       <div style={{ display: "flex", alignItems: "center", gap: 14, marginBottom: 16 }}>
         <Avatar creator={c} name={c.name} size={56} radius={15} />
         <div style={{ flex: 1 }}>
@@ -539,10 +546,8 @@ function CreatorDetailModal({ creator: c, contents, onClose, onEdit }: { creator
         <DRow k={T("은행계좌")} v={c.bankAccount} />
         <DRow k={T("인보이스 등록번호")} v={c.invoiceRegNo} />
         <DRow k={T("원천징수")} v={c.withholding == null ? "—" : c.withholding ? T("대상 (10.21%)") : T("대상외")} />
-        <DRow k={T("계약기간")} v={c.contractDate || c.contractEnd ? `${c.contractDate ?? "—"} ~ ${c.contractEnd ?? "—"}` : undefined} />
+        {/* 계약 기간·월 게시 건수·지급일은 위 「계약 카드」에 표시 */}
         <DRow k={T("기본보수 (세전/월)")} v={c.baseFee != null ? yen(c.baseFee) : undefined} />
-        <DRow k={T("지급사이클")} v={c.payCycle} />
-        <DRow k={T("월 계약 수량")} v={c.monthlyQuota != null ? `${c.monthlyQuota}${T("건")}` : undefined} />
         <div style={{ fontSize: 12, fontWeight: 700, color: "var(--muted)", margin: "14px 0 4px" }}>{T("PR 단가")}</div>
         <DRow k={T("릴스 1건당")} v={yen(c.rates.reels)} />
         <DRow k={T("2차 활용")} v={yen(c.rates.secondary)} />
@@ -590,6 +595,7 @@ function BrandAdmin({ d, month }: { d: Bundle; month: string }) {
   const [products, setProducts] = useState<Brand | null>(null);
   const [monthly, setMonthly] = useState<Brand | null>(null);
   const [orient, setOrient] = useState<Brand | null>(null);
+  const [detail, setDetail] = useState<Brand | null>(null);
   const [sel, setSel] = useState<Set<string>>(new Set());
   const [sortBy, setSortBy] = useState<"code" | "name" | "period" | "amount">("code");
   const codeNum = (b: Brand) => { const m = b.code?.match(/\d+/); return m ? +m[0] : Infinity; };
@@ -626,7 +632,7 @@ function BrandAdmin({ d, month }: { d: Bundle; month: string }) {
     {!list.length ? <div className="placeholder">{T("등록된 브랜드가 없어요. ‘+ 브랜드 추가’로 시작하세요.")}</div> :
       <div className="tablewrap"><table><thead><tr>
         <th style={{ width: 34 }}><input type="checkbox" checked={allChecked} onChange={() => setSel(allChecked ? new Set() : new Set(list.map((b) => b.id)))} aria-label={T("전체 선택")} /></th>
-        <th>{T("번호")}</th><th>{T("브랜드")}</th><th>{T("월 수량")}</th><th>{T("월 계약금액")}</th><th>{T("계약기간")}</th><th>{T("도메인")}</th><th></th>
+        <th>{T("번호")}</th><th>{T("브랜드")}</th><th>{T("월 수량")}</th><th>{T("월 계약금액")}</th><th>{T("계약기간")}</th><th>{T("계약서")}</th><th>{T("도메인")}</th><th></th>
       </tr></thead><tbody>
         {list.map((b) => {
           const mc = d.contracts.find((c) => c.brandId === b.name && c.yearMonth === month);
@@ -637,14 +643,16 @@ function BrandAdmin({ d, month }: { d: Bundle; month: string }) {
           <tr key={b.id} style={sel.has(b.id) ? { background: "var(--accent-weak)" } : undefined}>
             <td><input type="checkbox" checked={sel.has(b.id)} onChange={() => toggle(b.id)} aria-label={`${b.name} ${T("선택")}`} /></td>
             <td className="num" style={{ color: "var(--faint)", fontWeight: 600 }}>{b.code ?? "—"}</td>
-            <td><span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}><BrandBadge b={b} /><b>{b.name}</b><BrandTypeTag b={b} /></span>{b.billingParty && <div style={{ fontSize: 11, color: "var(--faint)", marginTop: 2 }}>{T("청구처")}: {b.billingParty}</div>}</td>
+            <td><span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}><BrandBadge b={b} /><b style={{ cursor: "pointer", color: "var(--accent-ink)", textDecoration: "underline", textUnderlineOffset: 2 }} onClick={() => setDetail(b)}>{b.name}</b><BrandTypeTag b={b} /></span>{b.billingParty && <div style={{ fontSize: 11, color: "var(--faint)", marginTop: 2 }}>{T("청구처")}: {b.billingParty}</div>}</td>
             <td className="num">{mQuota != null ? `${mQuota}${T("건")}` : "—"}{mc && <span style={{ color: "var(--accent-ink)", fontSize: 10, marginLeft: 4 }}>●</span>}</td>
             <td className="num">{b.brandType === "kogs" ? <span style={{ color: "var(--faint)" }}>{T("KOGS 무상")}</span> : mAmount != null ? yen(mAmount) : "—"}</td>
             <td className="num" style={{ color: "var(--muted)" }}>{period(b)}</td>
+            <td style={{ cursor: "pointer" }} onClick={() => setDetail(b)}><ContractStatePill x={b} end={b.contractEnd} /></td>
             <td className="wt-long" style={{ color: "var(--muted)", maxWidth: 200 }}><div className="clamp2" title={b.domainAllowlist?.join(", ")}>{b.domainAllowlist?.length ? b.domainAllowlist.join(", ") : "—"}</div></td>
             <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
               <button className="btn" style={{ padding: "5px 10px", fontSize: 12, marginRight: 2 }} onClick={() => setMonthly(b)}>{T("월별")}</button>
               <RowMenu items={[
+                { label: `📄 ${T("상세 · 계약 카드")}`, onClick: () => setDetail(b) },
                 { label: T("상품"), onClick: () => setProducts(b) },
                 { label: `📋 ${T("오리엔시트")}`, onClick: () => setOrient(b) },
                 { label: T("수정"), onClick: () => setEdit(b) },
@@ -657,6 +665,16 @@ function BrandAdmin({ d, month }: { d: Bundle; month: string }) {
     {products && <BrandProductsModal brand={products} brands={d.brands} onClose={() => setProducts(null)} />}
     {monthly && <BrandMonthlyModal brand={monthly} d={d} onClose={() => setMonthly(null)} onSaved={() => setTick((t) => t + 1)} />}
     {orient && <Modal title={`${orient.name} · ${T("오리엔시트")}`} width={640} onClose={() => setOrient(null)}><OrientSheets d={d} mode="brand" scope={orient.name} month={month} /></Modal>}
+    {detail && <Modal title={T("브랜드 상세")} width={620} onClose={() => setDetail(null)}
+      footer={<><button className="btn" onClick={() => setDetail(null)}>{T("닫기")}</button><button className="btn acc" onClick={() => { setEdit(detail); setDetail(null); }}>{T("수정")}</button></>}>
+      <BrandContractCard brand={detail} onSaved={() => setTick((t) => t + 1)} onMonthly={() => { setMonthly(detail); setDetail(null); }} />
+      <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 6 }}>
+        <BrandBadge b={detail} size={40} /><div><div style={{ fontWeight: 700, fontSize: 16 }}>{detail.code ? <span style={{ color: "var(--faint)", fontWeight: 600, marginRight: 6 }}>{detail.code}</span> : null}{detail.name}<BrandTypeTag b={detail} /></div>
+          {detail.aliases?.length ? <div style={{ fontSize: 12, color: "var(--faint)", marginTop: 2 }}>{detail.aliases.join(", ")}</div> : null}</div>
+      </div>
+      <DRow k={T("청구 회사명")} v={detail.billCompany} />
+      <DRow k={T("도메인")} v={detail.domainAllowlist?.length ? detail.domainAllowlist.join(", ") : undefined} />
+    </Modal>}
   </>);
 }
 
@@ -1433,7 +1451,15 @@ function defaultMonth(): string {
 }
 function AssignEditor({ d, month }: { d: Bundle; month: string }) {
   const [, setTick] = useState(0);
-  const [brand, setBrand] = useState("abib");
+  // 브랜드 선택: 선택 월에 계약 중인 브랜드 + 그 달 배정이 있는 브랜드 (종료 브랜드는 목록 맨 아래 「종료된 브랜드도 표시」로)
+  const asgBrands = new Set(d.assignments.filter((a) => a.yearMonth === month && a.quota > 0).map((a) => a.brandId));
+  const firstActive = () => splitBrands(d.brands, month, asgBrands).active[0]?.name ?? d.brands[0]?.name ?? "abib";
+  const [brand, setBrand] = useState(firstActive);
+  useEffect(() => { // 월을 바꿨을 때 고른 브랜드가 그 달에 계약·배정이 없으면 첫 브랜드로
+    const b = d.brands.find((x) => x.name === brand);
+    if (b && !brandActiveIn(b, month) && !asgBrands.has(b.name)) setBrand(firstActive());
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [month]);
   const [saved, setSaved] = useState(false);
   const [sortBy, setSortBy] = useState<"code" | "name" | "assigned">("code");
   const [prods, setProds] = useState<BrandProduct[]>([]);
@@ -1525,7 +1551,7 @@ function AssignEditor({ d, month }: { d: Bundle; month: string }) {
   const diff = sum - target;
   return (<>
     <div className="filterbar">
-      <select value={brand} onChange={(e) => setBrand(e.target.value)}>{(d.brands.length ? d.brands.map((x) => x.name) : ALL_BRANDS).map((b) => <option key={b} value={b}>{b}</option>)}</select>
+      <BrandSelect brands={d.brands.length ? d.brands : ALL_BRANDS.map((n) => ({ name: n }))} month={month} keep={asgBrands} value={brand} onChange={setBrand} />
       <span className="num" style={{ alignSelf: "center", color: "var(--faint)", fontSize: 12.5 }}>{month.slice(0, 4)}. {+month.slice(5)}{T("월")}</span>
       <select value={sortBy} onChange={(e) => setSortBy(e.target.value as typeof sortBy)}>
         <option value="code">{T("번호순")}</option>
@@ -1921,7 +1947,13 @@ function ScheduleEditor({ d, creatorName, brandName, readonly, includeDeals, mon
     <div className="filterbar">
       <select value={fMonth} onChange={(e) => setFMonth(e.target.value)}>{monthOpts.map((m) => <option key={m} value={m}>{m.slice(0, 4)}. {+m.slice(5)}{T("월")}</option>)}<option value="">{T("전체 기간")}</option></select>
       {includeDeals && <select value={fType} onChange={(e) => setFType(e.target.value as "" | "brand" | "pr")}><option value="">{T("전체 유형")}</option><option value="brand">{T("전략 브랜드")}</option><option value="pr">{T("외부 PR")}</option></select>}
-      {!brandName && <select value={fBrand} onChange={(e) => setFBrand(e.target.value)}><option value="">{T("전체 브랜드")}</option>{Array.from(new Set(rows.filter((r) => r.type === "brand").map((r) => r.target).filter(Boolean))).sort().map((t) => <option key={t} value={t}>{t}</option>)}</select>}
+      {!brandName && (() => {
+        // 일정에 나오는 브랜드만 후보. 선택 월에 계약 중이거나 그 달 일정이 있는 브랜드만 보이고, 종료 브랜드는 맨 아래 「종료된 브랜드도 표시」로
+        const names = Array.from(new Set(rows.filter((r) => r.type === "brand").map((r) => r.target).filter(Boolean)));
+        const opts = names.map((n) => d.brands.find((b) => b.name === n) ?? { name: n });
+        const keep = new Set(rows.filter((r) => r.type === "brand" && r.month === fMonth).map((r) => r.target));
+        return <BrandSelect brands={opts} month={fMonth} keep={keep} allLabel={T("전체 브랜드")} value={fBrand} onChange={setFBrand} />;
+      })()}
       {!creatorName && <select value={fCreator} onChange={(e) => setFCreator(e.target.value)}><option value="">{T("전체 크리에이터")}</option>{d.creators.sort(cmpCreatorByCode).map((c) => <option key={c.id} value={c.name}>{withCode(c.name)}</option>)}</select>}
       <select value={fStatus} onChange={(e) => setFStatus(e.target.value as "" | "up" | "plan")}><option value="">{T("전체 상태")}</option><option value="plan">{T("진행중")}</option><option value="up">{T("업로드")}</option></select>
       <span className="count">{items.length}{T("건")}</span>
@@ -3533,7 +3565,7 @@ function OrientSheets({ d, mode, scope, scopes, month }: { d: Bundle; mode: "adm
   const [fBrand, setFBrand] = useState("");
   const [busy, setBusy] = useState(false);
   const [trBusy, setTrBusy] = useState(false);
-  const [form, setForm] = useState({ brand: scope ?? brandNames[0] ?? d.brands[0]?.name ?? "", ym: month, title: "", desc: "" });
+  const [form, setForm] = useState({ brand: scope ?? brandNames[0] ?? splitBrands(d.brands, month).active[0]?.name ?? d.brands[0]?.name ?? "", ym: month, title: "", desc: "" });
   const [file, setFile] = useState<File | null>(null);
   const canUpload = mode === "admin" || mode === "brand";
   const load = useCallback(() => { getOrientSheets().then(setRows).catch(() => setRows([])); }, []);
@@ -3577,7 +3609,7 @@ function OrientSheets({ d, mode, scope, scopes, month }: { d: Bundle; mode: "adm
       <div style={{ fontWeight: 700, marginBottom: 4 }}>+ {T("오리엔시트 업로드")}</div>
       {mode === "admin" && <div style={{ fontSize: 12, color: "var(--faint)", marginBottom: 10 }}>{T("브랜드에게 받은 파일을 관리자가 대신 업로드할 수 있어요. 브랜드를 선택하세요.")}</div>}
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 8 }}>
-        {mode === "admin" && <select style={stIn} value={form.brand} onChange={(e) => setForm((f) => ({ ...f, brand: e.target.value }))}>{d.brands.map((b) => <option key={b.id} value={b.name}>{b.name}</option>)}</select>}
+        {mode === "admin" && <BrandSelect style={stIn} brands={d.brands} month={form.ym} value={form.brand} onChange={(v) => setForm((f) => ({ ...f, brand: v }))} />}
         {pickBrand && <select style={stIn} value={form.brand} onChange={(e) => setForm((f) => ({ ...f, brand: e.target.value }))} aria-label={T("브랜드")}>{brandNames.map((n) => <option key={n} value={n}>{n}</option>)}</select>}
         <select style={stIn} value={form.ym} onChange={(e) => setForm((f) => ({ ...f, ym: e.target.value }))}>{ASSIGN_MONTHS.map((m) => <option key={m} value={m}>{m.slice(0, 4)}. {+m.slice(5)}{T("월")}</option>)}</select>
         <input style={{ ...stIn, flex: 1, minWidth: 200 }} placeholder={T("제목 (예: 9월 신제품 릴스 오리엔)")} value={form.title} onChange={(e) => setForm((f) => ({ ...f, title: e.target.value }))} />
@@ -3591,7 +3623,8 @@ function OrientSheets({ d, mode, scope, scopes, month }: { d: Bundle; mode: "adm
 
     <div className="filterbar">
       <select value={fMonth} onChange={(e) => setFMonth(e.target.value)}><option value="">{T("전체 기간")}</option>{ASSIGN_MONTHS.map((m) => <option key={m} value={m}>{m.slice(0, 4)}. {+m.slice(5)}{T("월")}</option>)}</select>
-      {mode !== "brand" && <select value={fBrand} onChange={(e) => setFBrand(e.target.value)}><option value="">{T("전체 브랜드")}</option>{d.brands.map((b) => <option key={b.id} value={b.name}>{b.name}</option>)}</select>}
+      {mode !== "brand" && <BrandSelect brands={d.brands} month={fMonth} allLabel={T("전체 브랜드")} value={fBrand} onChange={setFBrand}
+        keep={new Set((rows ?? []).filter((r) => r.yearMonth === fMonth).map((r) => r.brandName))} />}
       <span className="count">{list.length}{T("건")}</span>
       {mode === "admin" && untranslated > 0 && <button className="btn sm" disabled={trBusy} onClick={translateAll} title={T("한국어↔일본어 자동 번역이 아직 없는 오리엔시트를 번역합니다")}>{trBusy ? T("번역 중…") : `🌐 ${T("기존 등록분 번역")} (${untranslated})`}</button>}
     </div>
@@ -4516,6 +4549,8 @@ function CreatorProfile({ d, me }: { d: Bundle; me: string }) {
   return (<div style={{ maxWidth: 680 }}>
     <div className="sec-h" style={{ marginTop: 0 }}><h2>{T("내 프로필 관리")}</h2>
       <button className="btn acc" disabled={busy} onClick={save}>{busy ? T("저장 중…") : ok ? T("저장됨 ✓") : T("저장")}</button></div>
+    {/* 내 계약 조건 (읽기 전용 · 본인 것만 — DB 권한상 다른 CC 정보는 내려오지 않음) */}
+    <CreatorContractCard creator={creator} readonly />
     <div className="card pad">
       <Field label={T("프로필 사진")}>
         <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
@@ -4585,11 +4620,8 @@ function CreatorProfile({ d, me }: { d: Bundle; me: string }) {
         <Field label={T("인보이스 등록번호 (T번호)")}><input style={inp} value={f.invoiceRegNo ?? ""} onChange={(e) => up("invoiceRegNo", e.target.value)} /></Field>
         <Field label={T("구분")}><select style={inp} value={f.entityType ?? "individual"} onChange={(e) => up("entityType", e.target.value)}><option value="individual">{T("개인")}</option><option value="corporation">{T("법인")}</option></select></Field>
       </div>
-      <div style={{ fontSize: 12, fontWeight: 600, color: "var(--muted)", margin: "8px 0 8px" }}>{T("계약 정보 (회사 관리 · 읽기전용)")}</div>
+      <div style={{ fontSize: 12, fontWeight: 600, color: "var(--muted)", margin: "8px 0 8px" }}>{T("PR 단가 (회사 관리 · 읽기전용)")}</div>
       <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "0 14px" }}>
-        {ro(T("계약기간"), f.contractDate || f.contractEnd ? `${f.contractDate ?? "—"} ~ ${f.contractEnd ?? "—"}` : "—")}
-        {ro(T("기본보수 (세전/월)"), f.baseFee != null ? yen(f.baseFee) : "—")}
-        {ro(T("월 계약 수량"), f.monthlyQuota != null ? `${f.monthlyQuota}${T("건")}` : "—")}
         {ro(T("릴스 1건당"), yen(f.rates.reels))}
       </div>
       {err && <div style={{ color: "var(--critical)", fontSize: 12, marginTop: 10 }}>{err}</div>}

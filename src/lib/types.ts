@@ -46,6 +46,10 @@ export interface Brand {
   billTaxApplicable?: boolean | null;  // 소비세 대상 (해외 = false)
   billDocLang?: "ja" | "en" | null;    // 청구서 언어
   billPayerKana?: string[];            // 은행 입금 명의 (여러 개)
+  // 계약 카드 (contract_cards.sql). undefined = DB 칸 없음(SQL 실행 전)
+  contractDocUrl?: string | null;      // 계약서 드라이브 링크
+  contractVerifiedAt?: string | null;  // 「契約書と照合済み」 시각
+  contractVerifiedBy?: string | null;  // 확인자(운영진 이메일)
 }
 export type BrandType = "paid" | "kogs" | "spot";
 export type BrandWorkflow = "normal" | "strict";
@@ -103,6 +107,16 @@ export interface Creator {
   baseFee?: number | null;        // 기본보수 (세전/월)
   payCycle?: string | null;       // 지급사이클
   slackChannel?: string | null;   // CC 소통 슬랙 채널 ID(대시보드 알림 라우팅)
+  // 계약 카드 (contract_cards.sql). undefined = DB 칸 없음(SQL 실행 전).
+  // 계약 기간 = contractDate~contractEnd, 월 게시 건수 = monthlyQuota, 고정 보수 = fixedCost, 지급일 = payCycle (기존 칸 재사용)
+  contractSignedOn?: string | null;   // 체결일
+  prCap?: number | null;              // 월 게시 건수 중 81degree PR 상한
+  shiftPerWeek?: number | null;       // 출근 週n回 (평가 C축 シフト履行率 기준값)
+  shiftRemote?: boolean | null;       // 리모트 여부
+  fixedCostTax?: "excl" | "incl" | null; // 고정 보수 税別/税込
+  contractDocUrl?: string | null;     // 계약서 드라이브 링크
+  contractVerifiedAt?: string | null; // 「契約書と照合済み」 시각
+  contractVerifiedBy?: string | null; // 확인자(운영진 이메일)
   // 연동
   ig?: { status: IgStatus; linkedAt?: string | null; expiresAt?: string | null; lastSyncedAt?: string | null };
 }
