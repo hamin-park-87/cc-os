@@ -36,6 +36,7 @@ const mapBrand = (r: Row): Brand => ({
   billCompany: r.bill_company, billAddress: r.bill_address, billTel: r.bill_tel, billRep: r.bill_rep, billRegNo: r.bill_reg_no,
   brandType: r.brand_type ?? "paid", workflow: r.workflow ?? "normal", billingParty: r.billing_party ?? null,
   billBank: r.bill_bank, billTaxApplicable: r.bill_tax_applicable, billDocLang: r.bill_doc_lang, billPayerKana: r.bill_payer_kana ?? undefined,
+  contractDocUrl: r.contract_doc_url, contractVerifiedAt: r.contract_verified_at, contractVerifiedBy: r.contract_verified_by,
 });
 const mapCreator = (r: Row, ig?: Row): Creator => ({
   id: r.id, code: r.code, pic: r.pic, name: r.name, nameKanji: r.name_kanji, nameEn: r.name_en, addressEn: r.address_en, aliases: r.aliases ?? [], handle: r.handle, photoUrl: r.photo_url,
@@ -45,6 +46,9 @@ const mapCreator = (r: Row, ig?: Row): Creator => ({
   entityType: r.entity_type, withholding: r.withholding, contractEnd: r.contract_end,
   baseFee: r.base_fee != null ? Number(r.base_fee) : null, payCycle: r.pay_cycle, slackChannel: r.slack_channel,
   sns: r.sns ?? {}, rates: r.rates ?? { reels: 0, secondary: 0, offline: 0, etc: 0 },
+  contractSignedOn: r.contract_signed_on, prCap: r.pr_cap, shiftPerWeek: r.shift_per_week != null ? Number(r.shift_per_week) : r.shift_per_week,
+  shiftRemote: r.shift_remote, fixedCostTax: r.fixed_cost_tax, contractDocUrl: r.contract_doc_url,
+  contractVerifiedAt: r.contract_verified_at, contractVerifiedBy: r.contract_verified_by,
   ig: ig ? { status: ig.status, linkedAt: ig.linked_at, expiresAt: ig.expires_at, lastSyncedAt: ig.last_synced_at } : undefined,
 });
 const mapContent = (r: Row, bName: Map<string, string>, cName: Map<string, string>, m: Row): Content => ({
