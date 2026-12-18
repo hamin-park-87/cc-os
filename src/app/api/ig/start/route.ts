@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { authorizeUrl, igConfig } from "@/lib/ingest/meta";
 import { signState } from "@/lib/ig/state";
 import { getCaller, canConnect } from "@/lib/ig/auth";
+import { getAdminClient } from "@/lib/supabase/admin";
+import { recordStart, deviceOf } from "@/lib/ig/attempts";
 
 // 연동 시작 — 로그인 필수.
 // GET /api/ig/start?creator=<id> : (예전에 보낸 링크 호환) 바로 Instagram으로 보내지 않고
@@ -27,5 +29,7 @@ export async function POST(req: NextRequest) {
   if (!canConnect(caller, creatorId)) return NextResponse.json({ error: "forbidden" }, { status: 403 });
   // DM 메시징 권한(ah!channel PR Inbox용)은 운영진만 요청 가능
   const messaging = caller.role === "admin" && !!body.messaging;
+  // 연결 시도 기록(운영진 「連携状態」용) — 기록이 실패해도 연결 진행에는 영향 없음
+  await recordStart(getAdminClient(), { creatorId, userId: caller.userId, device: deviceOf(req.headers.get("user-agent") ?? ""), messaging });
   return NextResponse.json({ url: authorizeUrl(signState(creatorId, caller.userId), { messaging }) });
 }
