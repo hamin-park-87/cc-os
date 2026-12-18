@@ -27,7 +27,10 @@ export function authorizeUrl(state: string, opts?: { messaging?: boolean }) {
   const scope = "instagram_business_basic,instagram_business_manage_insights"
     + (opts?.messaging ? ",instagram_business_manage_messages" : "");
   const p = new URLSearchParams({ client_id: appId, redirect_uri: redirectUri, response_type: "code", scope, state });
-  return `https://www.instagram.com/oauth/authorize?${p.toString()}`;
+  // 끝의 "/" 가 중요: Instagram iOS 앱은 instagram.com 주소를 가로채는데, 예외 목록(apple-app-site-association)이
+  // "/oauth/authorize/*" 라서 슬래시 없는 "/oauth/authorize" 는 앱으로 넘어가 「プロフィールは存在しません」이 됨.
+  // 슬래시를 붙이면 브라우저에서 그대로 열림. (서버 동작은 같음: 둘 다 /oauth/authorize/third_party/ 로 이동)
+  return `https://www.instagram.com/oauth/authorize/?${p.toString()}`;
 }
 
 // 2) code → 단기 토큰(+user_id)

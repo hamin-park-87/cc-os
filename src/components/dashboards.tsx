@@ -999,11 +999,12 @@ type IgAcctDetail = {
   backfill_done_at?: string | null; last_periodic_at?: string | null; last_account_month?: string | null; audience_error?: string | null; audience_error_at?: string | null;
 };
 type IgPending = { creator_id: string; ig_username?: string | null; registered_handle?: string | null; created_at?: string | null };
-type IgDetail = { dbReady: boolean; collectReady: boolean; byCreator: Map<string, IgAcctDetail>; pending: Map<string, IgPending> } | null;
+type IgAttempt = { creator_id: string; started_at: string; finished_at?: string | null; result?: string | null; detail?: string | null; device?: string | null; messaging?: boolean | null };
+type IgDetail = { dbReady: boolean; collectReady: boolean; byCreator: Map<string, IgAcctDetail>; pending: Map<string, IgPending>; attempts: Map<string, IgAttempt>; attemptsReady: boolean } | null;
 function useIgDetail() {
   const [info, setInfo] = useState<IgDetail>(null);
   const load = useCallback(async () => {
-    const empty = { dbReady: false, collectReady: false, byCreator: new Map<string, IgAcctDetail>(), pending: new Map<string, IgPending>() };
+    const empty = { dbReady: false, collectReady: false, byCreator: new Map<string, IgAcctDetail>(), pending: new Map<string, IgPending>(), attempts: new Map<string, IgAttempt>(), attemptsReady: true };
     if (!supabaseConfigured()) { setInfo(empty); return; }
     try {
       const res = await discFetch("/api/ig/status");
@@ -1013,6 +1014,7 @@ function useIgDetail() {
         dbReady: !!j.dbReady, collectReady: !!j.collectReady,
         byCreator: new Map((j.accounts ?? []).map((r: IgAcctDetail) => [r.creator_id, r])),
         pending: new Map((j.pending ?? []).map((r: IgPending) => [r.creator_id, r])),
+        attempts: new Map((j.attempts ?? []).map((r: IgAttempt) => [r.creator_id, r])), attemptsReady: j.attemptsReady !== false,
       });
     } catch { setInfo(empty); }
   }, []);
@@ -1029,6 +1031,19 @@ const IG_ERR: Record<string, string> = {
   network: "Instagram 서버 응답 없음 — 자동으로 다시 시도",
   unknown: "Instagram 오류",
 };
+// 마지막 연결 시도(ig_connect_attempts) → 원인 표시. 결과 없이 20분 지나면 Instagram 화면에서 막힌 것(테스터 미승인·앱으로 넘어감)으로 봄
+const IG_TRY: Record<string, [string, string]> = {
+  connected: ["p-ok", "연결 성공"], pending: ["p-warn", "계정명 확인 대기"], mismatch: ["p-warn", "계정명 불일치"],
+  denied: ["p-plan", "사용자가 취소"], tester: ["p-crit", "테스터 미승인"], not_pro: ["p-crit", "프로 계정 아님"],
+  forbidden: ["p-crit", "권한 없음"], invalid: ["p-warn", "다시 시도 필요(만료)"], failed: ["p-crit", "실패"],
+};
+function igTryView(a?: IgAttempt | null): { cls: string; text: string } | null {
+  if (!a) return null;
+  if (a.result) { const [cls, text] = IG_TRY[a.result] ?? IG_TRY.failed; return { cls, text: T(text) }; }
+  return Date.now() - new Date(a.started_at).getTime() > 20 * 60000
+    ? { cls: "p-crit", text: T("돌아오지 않음 (테스터 미승인·앱으로 이동 가능성)") }
+    : { cls: "p-plan", text: T("진행 중") };
+}
 function igErrText(raw?: string | null): { text: string; detail: string } | null {
   if (!raw) return null;
   const i = raw.indexOf(": ");
@@ -1181,6 +1196,7 @@ function ConnTable({ creators }: { creators: Creator[] }) {
       </div>
     </div>
     {igd && !igd.dbReady && <div className="note" style={{ marginBottom: 12, fontSize: 12.5, color: "var(--warning)" }}>{T("DB 준비 필요: supabase/ig_insights_v2.sql 실행 전에는 오류 기록·계정명 불일치 확인이 표시되지 않습니다.")}</div>}
+    {igd && !igd.attemptsReady && <div className="note" style={{ marginBottom: 12, fontSize: 12.5, color: "var(--warning)" }}>{T("DB 준비 필요: supabase/ig_connect_attempts.sql 실행 전에는 ‘마지막 연결 시도’가 표시되지 않습니다.")}</div>}
     {igd?.dbReady && !igd.collectReady && <div className="note" style={{ marginBottom: 12, fontSize: 12.5, color: "var(--warning)" }}>{T("DB 준비 필요: supabase/ig_insights_v3.sql 실행 전에는 D+7·D+30, 월간 계정 지표, 과거분 채우기, 스크린샷 요청이 동작하지 않습니다.")}</div>}
     <div style={{ display: "flex", gap: 10, alignItems: "flex-start", flexWrap: "wrap", margin: "0 0 10px" }}>
       <div style={{ fontSize: 12, color: "var(--faint)", flex: "1 1 320px" }}>
@@ -1202,7 +1218,7 @@ function ConnTable({ creators }: { creators: Creator[] }) {
       <span className="count">{list.length}{T("명")}</span>
     </div>
     <div className="tablewrap"><table><thead><tr>
-      <th>{T("번호")}</th><th>{T("크리에이터")}</th><th>{T("IG 핸들")}</th><th>{T("상태")}</th><th>{T("만료일")}</th><th>{T("마지막 수집")}</th><th>{T("마지막 오류")}</th><th>{T("공개 데이터 수집")}</th><th></th>
+      <th>{T("번호")}</th><th>{T("크리에이터")}</th><th>{T("IG 핸들")}</th><th>{T("상태")}</th><th>{T("만료일")}</th><th>{T("마지막 수집")}</th><th>{T("마지막 오류")}</th><th>{T("마지막 연결 시도")}</th><th>{T("공개 데이터 수집")}</th><th></th>
     </tr></thead><tbody>
       {list.map((c) => {
         const s = c.ig?.status;
@@ -1233,6 +1249,16 @@ function ConnTable({ creators }: { creators: Creator[] }) {
             {bucketOf(c) === "connected" && igd?.collectReady && <span style={{ color: "var(--faint)" }}>
               {det?.backfill_done_at ? `${T("과거분 완료")} ${localDT(det.backfill_done_at)}` : T("과거분 채우기 대기 (자동)")}</span>}
           </div></td>
+          <td style={{ fontSize: 12, maxWidth: 220, whiteSpace: "normal" }}>{(() => {
+            const a = igd?.attempts.get(c.id);
+            const v = igTryView(a);
+            if (!a || !v) return <span style={{ color: "var(--faint)" }}>—</span>;
+            return (<div style={{ display: "grid", gap: 3, justifyItems: "start" }}>
+              <span className={`pill ${v.cls}`} style={{ whiteSpace: "normal" }}><span className="d" />{v.text}</span>
+              <span style={{ color: "var(--faint)" }}>{localDT(a.started_at)}{a.device ? ` · ${a.device}` : ""}{a.messaging ? " · DM" : ""}</span>
+              {a.detail && a.result !== "connected" && a.result !== "pending" && <span title={a.detail} style={{ color: "var(--muted)", wordBreak: "break-all" }}>{a.detail.slice(0, 80)}</span>}
+            </div>);
+          })()}</td>
           <td style={{ fontSize: 12 }}>{(() => {
             const ds = disc?.byCreator.get(c.id);
             if (!disc?.configured) return <span style={{ color: "var(--faint)" }}>{T("미설정")}</span>;

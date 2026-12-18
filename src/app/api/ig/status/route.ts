@@ -4,7 +4,8 @@ import { getCaller } from "@/lib/ig/auth";
 import { saveConnection } from "@/lib/ig/connection";
 
 // 운영진 전용: IG 연결 상태 상세 + 계정명 불일치(보류) 처리. 토큰은 절대 내보내지 않음.
-// GET  → { accounts: [{creator_id,status,expires_at,last_synced_at,linked_at,ig_username,fail_count,last_error,last_error_at}], pending: [...], dbReady }
+// GET  → { accounts: [{creator_id,status,expires_at,last_synced_at,linked_at,ig_username,fail_count,last_error,last_error_at}], pending: [...], dbReady,
+//          attempts: [CC별 마지막 연결 시도 {creator_id,started_at,finished_at,result,detail,device}], attemptsReady }
 // POST { creatorId, action: "approve" | "reject" }
 //   approve: 보류된 연결을 확정 + 등록 핸들을 실제 연결된 계정명으로 변경 / reject: 보류 삭제
 export const dynamic = "force-dynamic";
@@ -28,7 +29,16 @@ export async function GET(req: NextRequest) {
     if (!r.error) { accounts = (r.data ?? []) as unknown as Record<string, unknown>[]; level = i; break; }
   }
   const pend = await admin.from("ig_link_requests").select("creator_id, ig_username, registered_handle, created_at");
-  return NextResponse.json({ accounts, pending: pend.data ?? [], dbReady: level >= 2 && !pend.error, collectReady: level >= 3 });
+  // CC별 마지막 연결 시도 (ig_connect_attempts.sql 실행 전이면 attemptsReady=false)
+  const att = await admin.from("ig_connect_attempts")
+    .select("creator_id, started_at, finished_at, result, detail, device, messaging")
+    .order("started_at", { ascending: false }).limit(1000);
+  const lastAttempt = new Map<string, unknown>();
+  for (const r of (att.data ?? []) as { creator_id: string }[]) if (!lastAttempt.has(r.creator_id)) lastAttempt.set(r.creator_id, r);
+  return NextResponse.json({
+    accounts, pending: pend.data ?? [], dbReady: level >= 2 && !pend.error, collectReady: level >= 3,
+    attempts: [...lastAttempt.values()], attemptsReady: !att.error,
+  });
 }
 
 export async function POST(req: NextRequest) {
