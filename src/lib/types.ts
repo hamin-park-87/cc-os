@@ -90,7 +90,7 @@ export interface Creator {
   myGoal?: string | null;         // My Goal(나의 목표) — 마크다운 원문 그대로
   bestWorks?: BestWork[];         // My Best Works(대표 콘텐츠, 여러 건)
   monthlyQuota?: number | null;
-  fixedCost: number;
+  fixedCost?: number;             // 월 보수 — 계약 관리(party_contracts)에서 열람자에게만 채워짐. 열람자가 아니면 undefined(「—」)
   contractDate?: string | null;   // 계약시작일
   startDate?: string | null;      // 활동시작일
   sns: CreatorSns;
@@ -104,19 +104,13 @@ export interface Creator {
   entityType?: EntityType | null; // 개인/법인
   withholding?: boolean | null;   // 원천징수 대상
   contractEnd?: string | null;    // 계약종료일
-  baseFee?: number | null;        // 기본보수 (세전/월)
-  payCycle?: string | null;       // 지급사이클
+  payCycle?: string | null;       // 지급사이클 — 계약 관리에서 열람자에게만 채워짐
   slackChannel?: string | null;   // CC 소통 슬랙 채널 ID(대시보드 알림 라우팅)
-  // 계약 카드 (contract_cards.sql). undefined = DB 칸 없음(SQL 실행 전).
-  // 계약 기간 = contractDate~contractEnd, 월 게시 건수 = monthlyQuota, 고정 보수 = fixedCost, 지급일 = payCycle (기존 칸 재사용)
-  contractSignedOn?: string | null;   // 체결일
+  // 운영 값 (할당 집계·출근 관리용). 계약상 원래 조건·변경 이력은 계약 관리(party_contracts)에만 있음.
   prCap?: number | null;              // 월 게시 건수 중 81degree PR 상한
   shiftPerWeek?: number | null;       // 출근 週n回 (평가 C축 シフト履行率 기준값)
   shiftRemote?: boolean | null;       // 리모트 여부
-  fixedCostTax?: "excl" | "incl" | null; // 고정 보수 税別/税込
-  contractDocUrl?: string | null;     // 계약서 드라이브 링크
-  contractVerifiedAt?: string | null; // 「契約書と照合済み」 시각
-  contractVerifiedBy?: string | null; // 확인자(운영진 이메일)
+  fixedCostTax?: "excl" | "incl" | null; // 월 보수 税別/税込 — 계약 관리에서 열람자에게만
   // 연동
   ig?: { status: IgStatus; linkedAt?: string | null; expiresAt?: string | null; lastSyncedAt?: string | null };
 }

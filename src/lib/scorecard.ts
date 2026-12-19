@@ -39,7 +39,8 @@ export type ScRow = {
   followers: { start: number | null; end: number | null; startDate: string | null; endDate: string | null; delta: number | null; pct: number | null; baseShifted: boolean };
   nonFollowerShare: number | null;
   rerequest: { repeat: number; brands: number; list: { brand: string; n: number }[] };
-  recovery: { revenue: number; dealRevenue: number; brandRevenue: number; fixed: number; ratio: number | null };
+  // 회수율: 계약 관리 열람자에게만 들어 있음 (아니면 서버가 키 자체를 빼서 보냄 → 화면은 「—」)
+  recovery?: { revenue: number; dealRevenue: number; brandRevenue: number; fixed: number; ratio: number | null };
   reviews: ScReview[]; reviewAvg: number | null; itemAvg: Partial<Record<ReviewKey, number>>;
   gates: ScGate[];
 };
@@ -168,16 +169,17 @@ export function computeScorecard(inp: ScInput): ScResult {
     for (const d of myDeals) {
       const pub = jstDate(d.contentId ? contentById.get(d.contentId)?.publishedAt : null) ?? (d.uploadDate ? d.uploadDate.slice(0, 10) : null);
       if (!pub || pub < cd || !inPeriod.has(pub.slice(0, 7))) continue;
-      base.recovery.dealRevenue += Math.round((d.fee || 0) * (d.shareCompany || 0) / 100);
+      base.recovery!.dealRevenue += Math.round((d.fee || 0) * (d.shareCompany || 0) / 100);
     }
     for (const a of inp.assignments) {
       if (a.creatorId !== cr.id || !inPeriod.has(a.yearMonth)) continue;
       const amt = brandAmount.get(a.brandName) ?? 0; const tot = asgTotal.get(a.brandName + "|" + a.yearMonth) ?? 0;
-      if (amt && tot) base.recovery.brandRevenue += Math.round(amt * a.quota / tot);
+      if (amt && tot) base.recovery!.brandRevenue += Math.round(amt * a.quota / tot);
     }
-    base.recovery.revenue = base.recovery.dealRevenue + base.recovery.brandRevenue;
-    base.recovery.fixed = Math.round((cr.fixedCost ?? 0) * months.reduce((s, ym) => s + factor(ym), 0));
-    base.recovery.ratio = base.recovery.fixed > 0 ? base.recovery.revenue / base.recovery.fixed : null;
+    const rec = base.recovery!;
+    rec.revenue = rec.dealRevenue + rec.brandRevenue;
+    rec.fixed = Math.round((cr.fixedCost ?? 0) * months.reduce((s, ym) => s + factor(ym), 0));
+    rec.ratio = rec.fixed > 0 ? rec.revenue / rec.fixed : null;
     return base;
   });
 

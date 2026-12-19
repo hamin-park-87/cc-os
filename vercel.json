@@ -4,6 +4,7 @@
     { "path": "/api/ig/maintain", "schedule": "0 18 * * *" },
     { "path": "/api/reminders/run", "schedule": "0 0 * * *" },
     { "path": "/api/pr-inbox/digest", "schedule": "0 0 * * *" },
-    { "path": "/api/ig/discovery-cron", "schedule": "0 21 * * *" }
+    { "path": "/api/ig/discovery-cron", "schedule": "0 21 * * *" },
+    { "path": "/api/cron/contract-apply", "schedule": "10 18 * * *" }
   ]
 }

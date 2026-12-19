@@ -43,11 +43,11 @@ async function myEmail(): Promise<string> {
 const curMonth = () => new Date().toLocaleDateString("sv-SE").slice(0, 7);
 
 // ── 크리에이터 ──
-export type CreatorContract = Pick<Creator, "contractSignedOn" | "contractDate" | "contractEnd" | "monthlyQuota" | "prCap" | "shiftPerWeek" | "shiftRemote" | "fixedCost" | "fixedCostTax" | "payCycle" | "contractDocUrl">;
+// 크리에이터 화면에서 다루는 「운영 값」만 (할당 집계·출근 관리용). 보수·지급일·체결일·계약서 링크는 계약 관리(열람 제한)로 옮김.
+export type CreatorContract = Pick<Creator, "contractDate" | "contractEnd" | "monthlyQuota" | "prCap" | "shiftPerWeek" | "shiftRemote">;
 const C_COL: Record<keyof CreatorContract, string> = {
-  contractSignedOn: "contract_signed_on", contractDate: "contract_date", contractEnd: "contract_end", monthlyQuota: "monthly_quota",
-  prCap: "pr_cap", shiftPerWeek: "shift_per_week", shiftRemote: "shift_remote", fixedCost: "fixed_cost", fixedCostTax: "fixed_cost_tax",
-  payCycle: "pay_cycle", contractDocUrl: "contract_doc_url",
+  contractDate: "contract_date", contractEnd: "contract_end", monthlyQuota: "monthly_quota",
+  prCap: "pr_cap", shiftPerWeek: "shift_per_week", shiftRemote: "shift_remote",
 };
 export const CREATOR_CONTRACT_KEYS = Object.keys(C_COL) as (keyof CreatorContract)[];
 const norm = (v: unknown) => (v === "" || v === undefined ? null : v);
@@ -62,7 +62,7 @@ export async function saveCreatorContract(c: Creator, next: CreatorContract, rea
     const before = norm(c[k]), after = norm(next[k]);
     if (before === after) continue;
     changes[C_COL[k]] = { before, after };
-    row[C_COL[k]] = k === "fixedCost" ? Number(after ?? 0) : after;
+    row[C_COL[k]] = after;
   }
   const n = Object.keys(row).length;
   if (!n) return 0;
@@ -79,14 +79,8 @@ export async function saveCreatorContract(c: Creator, next: CreatorContract, rea
       if (qErr) console.warn("[quota period]", qErr.message);
     }
   }
-  for (const k of CREATOR_CONTRACT_KEYS) (c as unknown as Record<string, unknown>)[k] = k === "fixedCost" ? Number(norm(next[k]) ?? 0) : norm(next[k]);
-  c.contractVerifiedAt = null; c.contractVerifiedBy = null; // DB 트리거와 같은 규칙: 계약 칸이 바뀌면 照合 해제
+  for (const k of CREATOR_CONTRACT_KEYS) (c as unknown as Record<string, unknown>)[k] = norm(next[k]);
   return n;
-}
-export async function verifyCreatorContract(c: Creator): Promise<void> {
-  const at = new Date().toISOString(), by = await myEmail();
-  if (isDb()) { const { error } = await getSupabase().from("creators").update({ contract_verified_at: at, contract_verified_by: by }).eq("id", c.id); if (error) throw error; }
-  c.contractVerifiedAt = at; c.contractVerifiedBy = by;
 }
 export type ContractChange = { id: string; fromMonth: string | null; changes: Record<string, { before: unknown; after: unknown }>; reason: string | null; by: string | null; at: string };
 export async function getCreatorContractChanges(creatorId: string): Promise<ContractChange[]> {
