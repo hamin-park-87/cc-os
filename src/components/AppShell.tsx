@@ -1,5 +1,6 @@
 "use client";
 import { useCallback, useEffect, useState } from "react";
+import { notFound } from "next/navigation";
 import type { Session } from "@/lib/auth/session";
 import { getData } from "@/lib/data";
 import { t, setCurrentLang, type Lang } from "@/lib/i18n";
@@ -8,6 +9,9 @@ import { AdminView, BrandView, CreatorView, AhChannelView, BRAND_ALL, type Bundl
 import { Modal, Field, inp } from "./Modal";
 import { IgLinkHandler } from "./IgConnect";
 import { changePassword } from "@/lib/auth/supabaseAuth";
+import { ContractRegistry } from "./ContractRegistry";
+import { getContractSummary } from "@/lib/contractRegistry/client";
+import type { ContractAlert } from "@/lib/contractRegistry/types";
 
 type NavItem = [string, string];               // [key, 중분류 라벨]
 type NavGroup = { group: string; items: NavItem[] }; // group="" 이면 대분류 헤더 없이 단독 노출
@@ -47,8 +51,14 @@ const TAB_NAV: Record<string, NavItem[]> = {
 };
 // 탭 화면 → 메뉴에서 불이 켜질 항목
 const TAB_PARENT: Record<string, string> = { "a-deals-ah": "a-deals", "a-pr-inbox": "a-deals", "c-revenue": "c-deals", "c-calendar": "c-todo" };
+// 契約管理: 계약 열람자 3명에게만 메뉴를 붙임 (그 외 계정은 메뉴·해시 이동 모두 없음)
+const CONTRACT_NAV: NavGroup = { group: "계약", items: [["a-contracts", "계약 관리"]] };
+const navGroups = (role: string, viewer: boolean): NavGroup[] => {
+  if (role !== "admin" || !viewer) return NAV[role];
+  const g = [...NAV[role]]; g.splice(g.length - 1, 0, CONTRACT_NAV); return g;
+};
 const flatNav = (role: string): NavItem[] => NAV[role].flatMap((g) => g.items);
-const allNav = (role: string): NavItem[] => [...flatNav(role), ...(HIDDEN_NAV[role] ?? []), ...(TAB_NAV[role] ?? [])];
+const allNav = (role: string, viewer = false): NavItem[] => [...navGroups(role, viewer).flatMap((g) => g.items), ...(HIDDEN_NAV[role] ?? []), ...(TAB_NAV[role] ?? [])];
 // 모바일 하단 고정 네비 — 역할별 자주 쓰는 탭. MORE_KEY = 전체 메뉴(☰) 열기
 const MORE_KEY = "__more";
 const BOT_NAV: Record<string, { key: string; label: string; icon: string }[]> = {
@@ -117,9 +127,12 @@ function defaultMonth(): string {
 }
 const ROLE_LABEL: Record<string, string> = { admin: "관리자", brand: "브랜드", creator: "크리에이터", ahchannel: "ah!channel 에디터" };
 
-export function AppShell({ session, onLogout }: { session: Session; onLogout: () => void }) {
+export function AppShell({ session, onLogout, contractsPage }: { session: Session; onLogout: () => void; contractsPage?: boolean }) {
   const [d, setD] = useState<Bundle | null>(null);
-  const [pane, setPane] = useState(flatNav(session.role)[0][0]);
+  const [pane, setPane] = useState(contractsPage ? "a-contracts" : flatNav(session.role)[0][0]);
+  // 계약 열람자 여부 (null = 확인 중). 열람자면 CC 보수·계약 알림도 함께 받음
+  const [cViewer, setCViewer] = useState<boolean | null>(session.role === "admin" ? null : false);
+  const [cAlerts, setCAlerts] = useState<ContractAlert[]>([]);
   const [lang, setLang] = useState<Lang>("ja"); // 기본 언어: 일본어 (한국어로 전환 가능)
   const [theme, setTheme] = useState<string>("");
   const [month, setMonth] = useState(defaultMonth());
@@ -137,6 +150,7 @@ export function AppShell({ session, onLogout }: { session: Session; onLogout: ()
   useEffect(() => { try { setShowHidden(localStorage.getItem("creatoros.showHidden") === "1"); } catch { } }, []);
   function toggleHidden() { setShowHidden((v) => { try { localStorage.setItem("creatoros.showHidden", v ? "0" : "1"); } catch { } return !v; }); }
   const effRole = viewAs ? viewAs.role : session.role;
+  const isViewer = cViewer === true && !viewAs;
   const effScope = viewAs ? viewAs.scope : session.role === "brand" ? brandSel : session.scope;
 
   // 화면 전환 → URL 해시 반영 (공유 가능한 링크)
@@ -154,12 +168,12 @@ export function AppShell({ session, onLogout }: { session: Session; onLogout: ()
   }
   // 딥링크: URL 해시로 진입/뒤로가기 시 해당 화면 복원
   useEffect(() => {
-    const keys = allNav(effRole).map((n) => n[0]);
+    const keys = allNav(effRole, isViewer).map((n) => n[0]);
     const apply = () => { try { const h = decodeURIComponent(location.hash.replace(/^#/, "")); if (keys.includes(h)) setPane(h); } catch { } };
     apply();
     window.addEventListener("hashchange", apply);
     return () => window.removeEventListener("hashchange", apply);
-  }, [effRole]);
+  }, [effRole, isViewer]);
   function copyLink() {
     try { navigator.clipboard.writeText(location.href); setCopied(true); setTimeout(() => setCopied(false), 1500); } catch { }
   }
@@ -173,13 +187,23 @@ export function AppShell({ session, onLogout }: { session: Session; onLogout: ()
       if (session.role === "ahchannel") { setD({ brands: [], creators: [], contents: [], deals: [], contracts: [], assignments: [] }); setReloadN((n) => n + 1); return; }
       const api = getData();
       // 통합 페치(bundle)로 중복 조회 제거 + 요청 수 축소. 미지원 provider는 개별 메서드로 폴백.
+      let b: Bundle;
       if (api.bundle) {
-        setD(await api.bundle());
+        b = await api.bundle();
       } else {
         const [brands, creators, contents, deals, contracts, assignments] = await Promise.all(
           [api.brands(), api.creators(), api.contents(), api.deals(), api.contracts(), api.assignments()]);
-        setD({ brands, creators, contents, deals, contracts, assignments });
+        b = { brands, creators, contents, deals, contracts, assignments };
       }
+      // CC 보수는 creators 가 아니라 계약 관리(열람자 전용 API)에서 받아 합침. 열람자가 아니면 보수 칸 자체를 비움 → 화면은 「—」
+      const sum = session.role === "admin" ? await getContractSummary() : null;
+      for (const c of b.creators) {
+        const fee = sum?.fees[c.id];
+        if (fee) { c.fixedCost = fee.fixedAmount ?? undefined; c.fixedCostTax = fee.taxMode; c.payCycle = fee.payCycle; }
+        else if (!sum) { delete c.fixedCost; delete c.fixedCostTax; delete c.payCycle; }
+      }
+      setCViewer(!!sum); setCAlerts(sum?.alerts ?? []);
+      setD(b);
       setReloadN((n) => n + 1);
     } finally { setReloading(false); }
   }, [session.role]);
@@ -190,9 +214,11 @@ export function AppShell({ session, onLogout }: { session: Session; onLogout: ()
     try { const th = localStorage.getItem("creatoros.theme"); if (th) { setTheme(th); document.documentElement.setAttribute("data-theme", th); } } catch { }
   }, []);
 
+  // /contracts 로 직접 들어왔는데 열람자가 아니면 404 (계약 메뉴가 있다는 것 자체를 드러내지 않음)
+  if (contractsPage && (session.role !== "admin" || cViewer === false)) notFound();
   setCurrentLang(lang); // 렌더 시 전역 언어 반영 → 하위 트리의 T()가 현재 언어로 동작
-  const groups = NAV[effRole];
-  const currentLabel = allNav(effRole).find((n) => n[0] === (TAB_PARENT[pane] ?? pane))?.[1] ?? "";
+  const groups = navGroups(effRole, isViewer);
+  const currentLabel = allNav(effRole, isViewer).find((n) => n[0] === (TAB_PARENT[pane] ?? pane))?.[1] ?? "";
   const navActive = TAB_PARENT[pane] ?? pane;
   const hiddenItems = HIDDEN_NAV[effRole] ?? [];
   const scopeLabel = effScope === BRAND_ALL ? t("전체 브랜드", lang) : effScope;
@@ -325,7 +351,8 @@ export function AppShell({ session, onLogout }: { session: Session; onLogout: ()
             <button className="btn sm" style={{ marginLeft: "auto" }} onClick={() => enterViewAs(null)}>← {t("관리자로 돌아가기", lang)}</button>
           </div>}
           {!d ? <div className="placeholder">불러오는 중…</div>
-            : effRole === "admin" ? <AdminView key={reloadN} pane={pane} d={d} month={month} email={session.email} onNav={go} />
+            : effRole === "admin" && pane === "a-contracts" ? (isViewer ? <ContractRegistry key={reloadN} creators={d.creators.filter((c) => c.category !== "media")} onForbidden={() => setCViewer(false)} /> : <div className="placeholder">불러오는 중…</div>)
+            : effRole === "admin" ? <AdminView key={reloadN} pane={pane} d={d} month={month} email={session.email} onNav={go} contractAlerts={isViewer ? cAlerts : undefined} />
             : effRole === "brand" ? <BrandView key={reloadN} pane={pane} d={d} scope={effScope} scopes={viewAs ? undefined : myBrands} month={month} />
             : effRole === "ahchannel" ? <AhChannelView key={reloadN} pane={pane} session={{ email: session.email, scope: session.scope }} month={month} onNav={go} />
             : <CreatorView key={reloadN} pane={pane} d={d} scope={effScope} month={month} onNav={go} />}

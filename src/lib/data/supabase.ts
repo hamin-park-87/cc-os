@@ -41,14 +41,14 @@ const mapBrand = (r: Row): Brand => ({
 const mapCreator = (r: Row, ig?: Row): Creator => ({
   id: r.id, code: r.code, pic: r.pic, name: r.name, nameKanji: r.name_kanji, nameEn: r.name_en, addressEn: r.address_en, aliases: r.aliases ?? [], handle: r.handle, photoUrl: r.photo_url,
   followers: r.followers ?? 0, status: r.status, dormant: !!r.dormant, dormantAt: r.dormant_at ?? null, category: r.category, tone: r.tone, intro: r.intro, aboutMe: r.about_me, myGoal: r.my_goal, bestWorks: r.best_works ?? [],
-  monthlyQuota: r.monthly_quota, fixedCost: Number(r.fixed_cost ?? 0), contractDate: r.contract_date, startDate: r.start_date,
+  monthlyQuota: r.monthly_quota, contractDate: r.contract_date, startDate: r.start_date,
   email: r.email, phone: r.phone, address: r.address, bankAccount: r.bank_account, invoiceRegNo: r.invoice_reg_no,
   entityType: r.entity_type, withholding: r.withholding, contractEnd: r.contract_end,
-  baseFee: r.base_fee != null ? Number(r.base_fee) : null, payCycle: r.pay_cycle, slackChannel: r.slack_channel,
+  slackChannel: r.slack_channel,
   sns: r.sns ?? {}, rates: r.rates ?? { reels: 0, secondary: 0, offline: 0, etc: 0 },
-  contractSignedOn: r.contract_signed_on, prCap: r.pr_cap, shiftPerWeek: r.shift_per_week != null ? Number(r.shift_per_week) : r.shift_per_week,
-  shiftRemote: r.shift_remote, fixedCostTax: r.fixed_cost_tax, contractDocUrl: r.contract_doc_url,
-  contractVerifiedAt: r.contract_verified_at, contractVerifiedBy: r.contract_verified_by,
+  prCap: r.pr_cap, shiftPerWeek: r.shift_per_week != null ? Number(r.shift_per_week) : r.shift_per_week,
+  shiftRemote: r.shift_remote,
+  // 보수·지급일·세금·계약서 링크는 creators 에서 읽지 않음 (계약 관리 → 열람자에게만 따로 합쳐짐)
   ig: ig ? { status: ig.status, linkedAt: ig.linked_at, expiresAt: ig.expires_at, lastSyncedAt: ig.last_synced_at } : undefined,
 });
 const mapContent = (r: Row, bName: Map<string, string>, cName: Map<string, string>, m: Row): Content => ({
@@ -107,8 +107,19 @@ async function qSnaps(): Promise<Row[]> {
 
 // 크리에이터 목록: creators 표(관리자=전체, 크리에이터=본인만) + creators_directory(브랜드용 공개 칸만)를 합침.
 // 브랜드 계정은 계좌·주소·전화 같은 개인정보 없이 공개 칸만 받음. (directory가 아직 없으면 빈 목록으로 넘어감)
+// creators 는 필요한 칸만 지정해서 받음 → 금액·계약서 칸(삭제 전까지 남아 있는 옛 칸)이 브라우저로 오지 않게.
+// (아직 SQL을 안 돌려 없는 칸이 있으면 전체(*)로 다시 받고 금액 칸은 버림)
+const CREATOR_COLS = "id,code,pic,name,name_kanji,name_en,address_en,aliases,handle,photo_url,followers,status,dormant,dormant_at,category,tone,intro,about_me,my_goal,best_works,monthly_quota,contract_date,start_date,email,phone,address,bank_account,invoice_reg_no,entity_type,withholding,contract_end,slack_channel,sns,rates,pr_cap,shift_per_week,shift_remote,user_id";
+const MONEY_COLS = ["fixed_cost", "base_fee", "fixed_cost_tax", "pay_cycle", "contract_signed_on", "contract_doc_url", "contract_verified_at", "contract_verified_by"];
+async function qCreatorRows(): Promise<Row[]> {
+  const probe = await getSupabase().from("creators").select(CREATOR_COLS).limit(1);
+  if (!probe.error) return q("creators", CREATOR_COLS);
+  const rows = await q("creators");
+  for (const r of rows) for (const k of MONEY_COLS) delete r[k];
+  return rows;
+}
 async function qCreators(): Promise<Row[]> {
-  const [full, dir] = await Promise.all([q("creators"), q("creators_directory")]);
+  const [full, dir] = await Promise.all([qCreatorRows(), q("creators_directory")]);
   const byId = new Map<string, Row>();
   for (const r of dir) byId.set(r.id, r);
   for (const r of full) byId.set(r.id, r); // 전체 칸이 있는 행이 우선

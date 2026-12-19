@@ -89,7 +89,11 @@ export function ScorecardView({ d }: { d: Bundle }) {
 
   const load = useCallback(async () => {
     setErr("");
-    if (!live) { setData({ ...computeScorecard(mockInput(d, to, period, mockReviews, mockGates)), me: "demo@81degree.com", dbReady: true }); return; }
+    if (!live) {
+      const res = computeScorecard(mockInput(d, to, period, mockReviews, mockGates));
+      const feeOk = d.creators.some((c) => c.fixedCost !== undefined);
+      setData({ ...res, rows: feeOk ? res.rows : res.rows.map(({ recovery: _r, ...x }) => { void _r; return x; }), me: "demo@81degree.com", dbReady: true }); return;
+    }
     try {
       const res = await authed(`/api/scorecard?to=${to}&period=${period}`);
       const j = await res.json();
@@ -160,7 +164,7 @@ export function ScorecardView({ d }: { d: Bundle }) {
         {r.followers.baseShifted && <small className="sc-sub">{T("기준일")}: {md(r.followers.startDate)}</small>}</span>;
   const reCell = (r: ScRow) => r.missing.length ? <span className="sc-dash">—</span> : r.rerequest.brands === 0 ? <span className="sc-why">{T("외부 PR 없음")}</span>
     : <span title={r.rerequest.list.map((x) => `${x.brand} ${x.n}${T("회")}`).join(", ")}>{r.rerequest.repeat} / {r.rerequest.brands}{T("개사")} ({pct(r.rerequest.repeat / r.rerequest.brands)})</span>;
-  const recCell = (r: ScRow) => r.missing.length ? <span className="sc-dash">—</span> : r.recovery.ratio == null ? <span className="sc-why">{T("고정급 없음")}</span>
+  const recCell = (r: ScRow) => r.missing.length || !r.recovery ? <span className="sc-dash">—</span> : r.recovery.ratio == null ? <span className="sc-why">{T("고정급 없음")}</span>
     : <span style={{ fontWeight: 700, color: r.recovery.ratio >= 1 ? "var(--success)" : "var(--ink)" }} title={`${T("창출 수익")} ${yen(r.recovery.revenue)} ÷ ${T("고정급")} ${yen(r.recovery.fixed)}`}>{ratioText(r.recovery.ratio)}</span>;
   const eCell = (r: ScRow) => r.reviewAvg == null
     ? <button type="button" className="btn sm" onClick={() => setReviewAt(r.id)}>{T("입력")}</button>
@@ -277,7 +281,7 @@ function ScDetail({ r, to, onClose, onPosts, onReview, onInterview, onGate, canW
           <div><span>{T("납기 준수율")}</span><b>{r.ontime.total ? `${r.ontime.ok} / ${r.ontime.total}${T("건")} (${pct(r.ontime.ok / r.ontime.total)})` : T("예정일 있는 전략 PR 없음")}</b></div>
           <div><span>{T("상위 20% 콘텐츠 비율")}</span><b>{r.top.n ? `${r.top.hit} / ${r.top.n}${T("건")} (${pct(r.top.hit / r.top.n)})` : T("조회수 수집 전")}</b></div>
           <div><span>{T("PR 재의뢰율")}</span><b>{r.rerequest.brands ? `${r.rerequest.repeat} / ${r.rerequest.brands}${T("개사")}` : T("외부 PR 없음")}</b></div>
-          <div><span>{T("회수율")}</span><b>{r.recovery.ratio != null ? `${ratioText(r.recovery.ratio)} (${yen(r.recovery.revenue)} ÷ ${yen(r.recovery.fixed)})` : T("고정급 없음")}</b></div>
+          <div><span>{T("회수율")}</span><b>{!r.recovery ? "—" : r.recovery.ratio != null ? `${ratioText(r.recovery.ratio)} (${yen(r.recovery.revenue)} ÷ ${yen(r.recovery.fixed)})` : T("고정급 없음")}</b></div>
         </div>
       </>}
       <div className="sc-d-grid">
@@ -415,7 +419,7 @@ function InterviewSheet({ r, to, cutline, onClose }: { r: ScRow; to: string; cut
         {!forCC && <>
           <div className="sc-sheet-sec">D · {T("수익 기여")} <small>({T("운영진 전용")})</small></div>
           <div className="sc-sheet-row"><span>{T("PR 재의뢰율")}</span><b>{r.rerequest.brands ? `${r.rerequest.repeat} / ${r.rerequest.brands}${T("개사")}` : "—"}</b></div>
-          <div className="sc-sheet-row"><span>{T("회수율")}</span><b>{r.recovery.ratio != null ? `${ratioText(r.recovery.ratio)} (${yen(r.recovery.revenue)} ÷ ${T("고정급")} ${yen(r.recovery.fixed)})` : "—"}</b></div>
+          <div className="sc-sheet-row"><span>{T("회수율")}</span><b>{r.recovery?.ratio != null ? `${ratioText(r.recovery.ratio)} (${yen(r.recovery.revenue)} ÷ ${T("고정급")} ${yen(r.recovery.fixed)})` : "—"}</b></div>
         </>}
         <div className="sc-sheet-sec">E · {T("프로페셔널리즘")}</div>
         {REVIEW_KEYS.map((k) => { const c = r.reviews.map((x) => x.comments[k]).filter(Boolean); return <div key={k} className="sc-sheet-row sc-sheet-rv">

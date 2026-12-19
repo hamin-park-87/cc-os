@@ -13,11 +13,11 @@ function creatorRow(c: Creator) {
   return {
     code: c.code ?? null, pic: c.pic ?? null, name: c.name, name_kanji: c.nameKanji ?? null, name_en: c.nameEn ?? null, address_en: c.addressEn ?? null, handle: c.handle ?? null, photo_url: c.photoUrl ?? null,
     followers: c.followers, status: c.status, category: c.category ?? null, tone: c.tone ?? null,
-    intro: c.intro ?? null, about_me: c.aboutMe ?? null, my_goal: c.myGoal ?? null, best_works: c.bestWorks ?? [], monthly_quota: c.monthlyQuota ?? null, fixed_cost: c.fixedCost,
+    intro: c.intro ?? null, about_me: c.aboutMe ?? null, my_goal: c.myGoal ?? null, best_works: c.bestWorks ?? [], monthly_quota: c.monthlyQuota ?? null,
     contract_date: c.contractDate ?? null, start_date: c.startDate ?? null, sns: c.sns, rates: c.rates,
     email: c.email ?? null, phone: c.phone ?? null, address: c.address ?? null, bank_account: c.bankAccount ?? null,
     invoice_reg_no: c.invoiceRegNo ?? null, entity_type: c.entityType ?? null, withholding: c.withholding ?? null,
-    contract_end: c.contractEnd ?? null, base_fee: c.baseFee ?? null, pay_cycle: c.payCycle ?? null, slack_channel: c.slackChannel ?? null,
+    contract_end: c.contractEnd ?? null, slack_channel: c.slackChannel ?? null,
   };
 }
 
@@ -37,7 +37,7 @@ export async function saveCreator(c: Creator, isNew: boolean): Promise<Creator> 
 export async function deleteCreator(id: string) {
   if (!isDb()) return; const { error } = await getSupabase().from("creators").delete().eq("id", id); if (error) throw error;
 }
-// 비용/고정비 등 부분 업데이트
+// 부분 업데이트 (단가 등). 보수 금액은 creators 가 아니라 계약 관리에서만 바꿈
 export async function patchCreator(id: string, fields: Record<string, unknown>) {
   if (!isDb()) return; const { error } = await getSupabase().from("creators").update(fields).eq("id", id); if (error) throw error;
 }

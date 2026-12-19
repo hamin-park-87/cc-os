@@ -22,6 +22,7 @@ import { loadMyAllocations, ALLOC_LABEL, type Allocation } from "@/lib/billing";
 import { ScorecardView } from "./Scorecard";
 import { OrientCard, orientText } from "./OrientCard";
 import { CreatorContractCard, BrandContractCard, ContractStatePill } from "./ContractCard";
+import type { ContractAlert } from "@/lib/contractRegistry/types";
 import { BrandSelect, splitBrands } from "./BrandSelect";
 import { brandActiveIn } from "@/lib/contracts";
 
@@ -168,7 +169,7 @@ const codeRank = (code?: string | null) => { const m = code?.match(/\d+/); retur
 const cmpCreatorByCode = (a: Creator, b: Creator) => codeRank(a.code) - codeRank(b.code) || a.name.localeCompare(b.name);
 const cmpNameByCode = (a: string, b: string) => codeRank(creatorCode(a)) - codeRank(creatorCode(b)) || a.localeCompare(b);
 
-export function AdminView({ pane, d, month, email, onNav }: { pane: string; d: Bundle; month: string; email?: string; onNav?: (pane: string) => void }) {
+export function AdminView({ pane, d, month, email, onNav, contractAlerts }: { pane: string; d: Bundle; month: string; email?: string; onNav?: (pane: string) => void; contractAlerts?: ContractAlert[] }) {
   registerCreatorCodes(d.creators);
   // ah!channel 등 미디어 엔티티는 크리에이터 로스터·인사이트·급여·비용·배정·계정에서 제외(연동 관리에는 노출)
   const dNM: Bundle = { ...d, creators: d.creators.filter((c) => c.category !== "media") };
@@ -183,6 +184,7 @@ export function AdminView({ pane, d, month, email, onNav }: { pane: string; d: B
     const sched = d.contents.filter((c) => (c.kind === "pr" || c.kind === "deal") && c.status !== "canceled" && contentMonth(c) === month).sort((a, b) => (a.sched.upload ?? "9999").localeCompare(b.sched.upload ?? "9999"));
     return (
       <>
+        {contractAlerts && contractAlerts.length > 0 && <ContractAlertBox alerts={contractAlerts} onOpen={onNav ? () => onNav("a-contracts") : undefined} />}
         <div className="grid-kpi">
           <Kpi lab={T("전체 이행률")} val={totQ ? Math.round(totDone / totQ * 100) : 0} unit="%" />
           <Kpi lab={T("활성 크리에이터")} val={active} unit={T("명")} />
@@ -426,7 +428,7 @@ function RosterTable({ creators, full, contents }: { creators: Creator[]; full?:
           <td>{statusPill(c.status)}</td>
           <td>{c.category ?? "—"}</td>
           {full && <><td className="num">{c.monthlyQuota ?? "—"}</td>
-            <td style={{ cursor: "pointer" }} onClick={() => setDetail(c)}><ContractStatePill x={c} end={c.contractEnd} /></td>
+            <td style={{ cursor: "pointer" }} onClick={() => setDetail(c)}><ContractStatePill x={{}} end={c.contractEnd} /></td>
             <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
               <button className="btn" style={{ padding: "6px 11px", fontSize: 12, marginRight: 2 }} onClick={() => setDetail(c)}>{T("상세")}</button>
               <RowMenu items={[
@@ -459,10 +461,9 @@ function BulkCreatorModal({ all, onClose, onSaved }: { all: Creator[]; onClose: 
       for (const r of valid) {
         n++; pic++;
         const followers = +(r[2] ?? "").replace(/[^0-9]/g, "") || 0;
-        const baseFee = r[4] ? +r[4].replace(/[^0-9]/g, "") || null : null;
         const c: Creator = {
           id: "", code: "CC" + String(n).padStart(3, "0"), pic, name: r[0], aliases: [], handle: r[1] || "",
-          followers, status: "active", category: r[3] || undefined, fixedCost: 0, baseFee,
+          followers, status: "active", category: r[3] || undefined,
           sns: {}, rates: { reels: 0, secondary: 0, offline: 0, etc: 0 }, monthlyQuota: null,
         };
         const saved = await saveCreator({ ...c, id: c.name || "new-" + pic }, true);
@@ -478,7 +479,7 @@ function BulkCreatorModal({ all, onClose, onSaved }: { all: Creator[]; onClose: 
         <button className="btn acc" disabled={busy || !valid.length} onClick={run}>{busy ? `${T("등록 중…")} (${ok}/${valid.length})` : `${valid.length}${T("명 등록")}`}</button></>}>
       <div style={{ fontSize: 12.5, color: "var(--faint)", marginBottom: 8 }}>
         {T("스프레드시트에서 복사해 붙여넣으세요 (한 줄에 한 명, 탭 또는 콤마 구분). 고유번호(CC)는 자동 부여됩니다.")}<br />
-        {T("순서:")} <b>{T("이름 · 인스타핸들 · 팔로워 · 카테고리 · 기본보수(¥)")}</b> {T("— 이름 외에는 비워도 됩니다.")}
+        {T("순서:")} <b>{T("이름 · 인스타핸들 · 팔로워 · 카테고리")}</b> {T("— 이름 외에는 비워도 됩니다. (보수는 「계약 관리」에서 입력)")}
       </div>
       <textarea style={{ ...inp, minHeight: 180, fontFamily: "var(--mono)", fontSize: 12.5 }}
         placeholder={T("merumi\t@merumichandayo\t50000\t뷰티\t250000\nrico\t@rico\t32000\t라이프\t200000")}
@@ -547,7 +548,7 @@ function CreatorDetailModal({ creator: c, contents, onClose, onEdit, onSaved }: 
         <DRow k={T("인보이스 등록번호")} v={c.invoiceRegNo} />
         <DRow k={T("원천징수")} v={c.withholding == null ? "—" : c.withholding ? T("대상 (10.21%)") : T("대상외")} />
         {/* 계약 기간·월 게시 건수·지급일은 위 「계약 카드」에 표시 */}
-        <DRow k={T("기본보수 (세전/월)")} v={c.baseFee != null ? yen(c.baseFee) : undefined} />
+        <DRow k={T("월 보수")} v={c.fixedCost != null ? yen(c.fixedCost) : undefined} />
         <div style={{ fontSize: 12, fontWeight: 700, color: "var(--muted)", margin: "14px 0 4px" }}>{T("PR 단가")}</div>
         <DRow k={T("릴스 1건당")} v={yen(c.rates.reels)} />
         <DRow k={T("2차 활용")} v={yen(c.rates.secondary)} />
@@ -877,7 +878,7 @@ function CreatorEditModal({ creator, all, onClose, onSaved }: { creator: Creator
   const nextCode = "CC" + String(Math.max(0, ...all.map((c) => { const m = c.code?.match(/\d+/); return m ? +m[0] : 0; })) + 1).padStart(3, "0");
   const [f, setF] = useState<Creator>(creator ? { ...creator, sns: { ...creator.sns }, rates: { ...creator.rates } } : {
     id: "", code: nextCode, pic: Math.max(0, ...all.map((c) => c.pic ?? 0)) + 1, name: "", aliases: [], handle: "", followers: 0,
-    status: "active", fixedCost: 0, sns: {}, rates: { reels: 0, secondary: 0, offline: 0, etc: 0 }, monthlyQuota: null,
+    status: "active", sns: {}, rates: { reels: 0, secondary: 0, offline: 0, etc: 0 }, monthlyQuota: null,
   });
   const up = (k: keyof Creator, v: unknown) => setF((s) => ({ ...s, [k]: v } as Creator));
   function pickPhoto(e: React.ChangeEvent<HTMLInputElement>) {
@@ -923,7 +924,6 @@ function CreatorEditModal({ creator, all, onClose, onSaved }: { creator: Creator
         <Field label={T("주력 카테고리")}><input style={inp} value={f.category ?? ""} onChange={(e) => up("category", e.target.value)} /></Field>
         <Field label={T("콘텐츠 톤")}><input style={inp} value={f.tone ?? ""} onChange={(e) => up("tone", e.target.value)} /></Field>
         <Field label={T("월 계약 수량")}><input style={inp} type="number" value={f.monthlyQuota ?? ""} onChange={(e) => up("monthlyQuota", e.target.value === "" ? null : +e.target.value)} /></Field>
-        <Field label={T("월 고정비")}><input style={inp} type="number" value={f.fixedCost} onChange={(e) => up("fixedCost", +e.target.value)} /></Field>
       </div>
       <div style={{ fontSize: 12, fontWeight: 600, color: "var(--muted)", margin: "4px 0 8px" }}>{T("추가 SNS")}</div>
       <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "0 14px" }}>
@@ -951,8 +951,6 @@ function CreatorEditModal({ creator, all, onClose, onSaved }: { creator: Creator
         <Field label={T("구분")}><select style={inp} value={f.entityType ?? "individual"} onChange={(e) => up("entityType", e.target.value)}><option value="individual">{T("개인")}</option><option value="corporation">{T("법인")}</option></select></Field>
         <Field label={T("계약 시작일")}><input style={inp} type="date" value={f.contractDate ?? ""} onChange={(e) => up("contractDate", e.target.value)} /></Field>
         <Field label={T("계약 종료일")}><input style={inp} type="date" value={f.contractEnd ?? ""} onChange={(e) => up("contractEnd", e.target.value)} /></Field>
-        <Field label={T("기본보수 (세전/월, ¥)")}><input style={inp} type="number" value={f.baseFee ?? ""} onChange={(e) => up("baseFee", e.target.value === "" ? null : +e.target.value)} /></Field>
-        <Field label={T("지급사이클")}><input style={inp} placeholder={T("월말마감 익월 10일 지급")} value={f.payCycle ?? ""} onChange={(e) => up("payCycle", e.target.value)} /></Field>
       </div>
       <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, margin: "2px 0 4px" }}>
         <input type="checkbox" checked={f.withholding ?? false} onChange={(e) => up("withholding", e.target.checked)} /> {T("원천징수 대상 (개인사업자, 10.21%)")}
@@ -1401,8 +1399,10 @@ function ConnModal({ creator, onClose }: { creator: Creator; onClose: () => void
 export function brandUnitPrice(brand: Brand | undefined): number {
   return brand?.monthlyQuota && brand?.monthlyAmount ? brand.monthlyAmount / brand.monthlyQuota : UNIT_PRICE;
 }
-// 크리에이터 월 인건비: 기본보수(baseFee) 우선, 없으면 고정비(fixedCost)
-export const monthlyCost = (c: Creator): number => (c.baseFee != null ? c.baseFee : (c.fixedCost || 0));
+// 크리에이터 월 인건비 = 계약 관리의 월 보수 (열람자에게만 채워짐 — 아니면 0으로 계산하고 화면은 「—」)
+export const monthlyCost = (c: Creator): number => c.fixedCost ?? 0;
+// 이 화면을 보는 사람이 보수를 볼 수 있는가 (계약 관리 열람자면 보수가 채워져 들어옴)
+const feeVisible = (creators: Creator[]) => creators.some((c) => c.fixedCost !== undefined);
 
 function RevenueTable({ d, month }: { d: Bundle; month: string }) {
   const [secReqs, setSecReqs] = useState<SecondaryReq[]>([]);
@@ -1426,6 +1426,7 @@ function RevenueTable({ d, month }: { d: Bundle; month: string }) {
   };
   const brandRev = d.brands.reduce((s, b) => s + brandMonthAmount(b), 0);
   const fixed = d.creators.reduce((s, c) => s + monthlyCost(c), 0);
+  const showFee = feeVisible(d.creators);
   const total = ah + brandRev + cr + secFees;
   // 크리에이터별 기여 (이 달 배정 기준)
   const per = d.creators.map((c) => {
@@ -1439,7 +1440,7 @@ function RevenueTable({ d, month }: { d: Bundle; month: string }) {
   return (<>
     <div className="grid-kpi">
       <Kpi lab="① ah!channel PR" val={yen(ah)} /><Kpi lab={T("② 브랜드 월계약")} val={yen(brandRev)} />
-      <Kpi lab={T("③ 개별 PR")} val={yen(cr)} /><Kpi lab={T("④ 2차 활용")} val={yen(secFees)} /><Kpi lab={T("총 매출")} val={yen(total)} /><Kpi lab={T("순이익 (−인건비)")} val={yen(total - fixed)} />
+      <Kpi lab={T("③ 개별 PR")} val={yen(cr)} /><Kpi lab={T("④ 2차 활용")} val={yen(secFees)} /><Kpi lab={T("총 매출")} val={yen(total)} /><Kpi lab={T("순이익 (−인건비)")} val={showFee ? yen(total - fixed) : "—"} />
     </div>
     <div className="sec-h"><h2>{T("크리에이터별 기여 손익")}</h2><span className="hint">{T("브랜드계약 배분 + PR 회사매출 − 월 보수")}</span></div>
     <div className="tablewrap"><table><thead><tr>
@@ -1448,8 +1449,8 @@ function RevenueTable({ d, month }: { d: Bundle; month: string }) {
       {per.map((p) => (
         <tr key={p.name}><td><b>{withCode(p.name)}</b></td><td className="num">{yen(p.brandAlloc)}</td><td className="num">{yen(p.prComp)}</td>
           <td className="num">{p.sec ? yen(p.sec) : "—"}</td>
-          <td className="num" style={{ color: "var(--muted)" }}>{yen(p.fixed)}</td>
-          <td className="num" style={{ fontWeight: 600, color: p.contrib >= 0 ? "var(--accent-ink)" : "var(--critical)" }}>{yen(p.contrib)}</td></tr>
+          <td className="num" style={{ color: "var(--muted)" }}>{showFee ? yen(p.fixed) : "—"}</td>
+          <td className="num" style={{ fontWeight: 600, color: !showFee ? "var(--faint)" : p.contrib >= 0 ? "var(--accent-ink)" : "var(--critical)" }}>{showFee ? yen(p.contrib) : "—"}</td></tr>
       ))}
     </tbody></table></div>
   </>);
@@ -2139,7 +2140,7 @@ function PayrollView({ d, month }: { d: Bundle; month: string }) {
   const [open, setOpen] = useState<PaySlip | null>(null);
   const dealMonth = (x: Deal) => (x.uploadDate || x.dueDate || x.receivedDate || "").slice(0, 7);
   const creatorSlips: PaySlip[] = d.creators.filter((c) => c.status === "active").map((c) => {
-    const base = c.baseFee ?? c.fixedCost ?? 0;
+    const base = c.fixedCost ?? 0; // 계약 관리의 월 보수 (열람자가 아니면 비어 있음)
     const prNet = d.deals.filter((x) => x.creatorName === c.name && dealMonth(x) === fMonth)
       .reduce((s, x) => s + Math.round((x.fee + (x.secondaryFee ?? 0)) * x.shareCreator / 100), 0);
     const items = [{ label: T("기본 보수"), amt: base }, { label: T("PR 정산"), amt: prNet }].filter((i) => i.amt);
@@ -2182,6 +2183,7 @@ function PayrollView({ d, month }: { d: Bundle; month: string }) {
       <Kpi lab={T("스태프")} val={staff.length} unit={T("명")} />
       <Kpi lab={T("실수령 합계")} val={yen(totalNet)} />
     </div>
+    {!feeVisible(d.creators) && <div className="card pad" style={{ marginBottom: 12, fontSize: 12.5, color: "var(--muted)" }}>🔒 {T("크리에이터 기본 보수는 계약 관리 열람 권한자에게만 보입니다. 이 화면의 크리에이터 지급액에는 PR 정산만 들어 있어요.")}</div>}
     <div className="card pad" style={{ marginBottom: 12, fontSize: 12.5, color: "var(--muted)", display: "flex", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
       <span>ℹ️ {T("이메일 일괄 발송은 메일 연동(RESEND) 후 활성화됩니다. 지금은 명세서 확인·PDF 저장이 가능합니다.")}</span>
       <button className="btn sm" disabled style={{ marginLeft: "auto", opacity: .5 }} title={T("메일 연동 후 활성화")}>✉️ {T("일괄 메일 발송")}</button>
@@ -2295,7 +2297,7 @@ function CostTable({ creators }: { creators: Creator[] }) {
   const list = [...creators].sort(cmpCreatorByCode);
   return (
     <div className="tablewrap"><table><thead><tr>
-      <th>{T("크리에이터")}</th><th>{T("릴스 1건당")}</th><th>{T("2차 활용")}</th><th>{T("오프라인 방문 PR")}</th><th>{T("월 고정비")}</th><th>{T("월 예상(릴스)")}</th>
+      <th>{T("크리에이터")}</th><th>{T("릴스 1건당")}</th><th>{T("2차 활용")}</th><th>{T("오프라인 방문 PR")}</th><th>{T("월 보수")}</th><th>{T("월 예상(릴스)")}</th>
     </tr></thead><tbody>
       {list.map((c) => (
         <tr key={c.id}><td><b>{withCode(c.name)}</b></td>
@@ -2303,8 +2305,8 @@ function CostTable({ creators }: { creators: Creator[] }) {
             <td key={k}><input className="rate-in" type="number" defaultValue={c.rates[k]} onChange={(e) => { c.rates[k] = +e.target.value || 0; setTick((t) => t + 1); }}
               onBlur={() => patchCreator(c.id, { rates: c.rates }).catch(() => { })} /></td>
           ))}
-          <td><input className="rate-in" type="number" defaultValue={c.fixedCost} onChange={(e) => { c.fixedCost = +e.target.value || 0; setTick((t) => t + 1); }}
-            onBlur={() => patchCreator(c.id, { fixed_cost: c.fixedCost }).catch(() => { })} /></td>
+          {/* 월 보수는 여기서 고치지 않음 — 계약 관리(열람 제한)에서만. 열람자가 아니면 「—」 */}
+          <td className="num" style={{ color: "var(--muted)" }}>{c.fixedCost !== undefined ? yen(c.fixedCost) : "—"}</td>
           <td className="num" style={{ fontWeight: 600 }}>{yen(c.rates.reels * (c.monthlyQuota ?? 0))}</td></tr>
       ))}
     </tbody></table></div>
@@ -2766,6 +2768,23 @@ function InviteModal({ onClose, onSaved, creators, brands, canMakeAdmin }: { onC
         {err && <div style={{ color: "var(--critical)", fontSize: 12, marginTop: 10 }}>{err}</div>}
       </>}
     </Modal>
+  );
+}
+
+// 계약 관리 알림 (계약 열람자 3명에게만 전달됨): 30일 이내 만료 · 미서명 · 계약서 링크 없음 · 「예정」 적용 7일 이내
+const ALERT_LABEL: Record<ContractAlert["kind"], string> = { expiring: "30일 이내 만료", unsigned: "미서명", nodoc: "계약서 링크 없음", scheduled: "예정된 변경 7일 이내" };
+function ContractAlertBox({ alerts, onOpen }: { alerts: ContractAlert[]; onOpen?: () => void }) {
+  const kinds = (["expiring", "unsigned", "scheduled", "nodoc"] as const).filter((k) => alerts.some((a) => a.kind === k));
+  const summary = kinds.map((k) => `${T(ALERT_LABEL[k])} ${alerts.filter((a) => a.kind === k).length}`).join(" · ");
+  return (
+    <FoldBox style={{ padding: "10px 14px", borderRadius: 11, background: "var(--warning-weak)", borderLeft: "3px solid var(--warning)", marginBottom: 16, fontSize: 12.5 }}
+      color="var(--warning)" summary={<>🔒 {T("계약 알림")} · {summary}</>}
+      title={<div style={{ display: "flex", alignItems: "center", gap: 8, fontWeight: 700, fontSize: 13, marginBottom: 6 }}>🔒 {T("계약 알림")} <span style={{ fontWeight: 500, color: "var(--muted)", fontSize: 11.5 }}>({T("계약 관리 열람자에게만 보여요")})</span>
+        {onOpen && <button className="btn sm" style={{ marginLeft: "auto" }} onClick={onOpen}>{T("계약 관리")} →</button>}</div>}>
+      <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+        {kinds.map((k) => <div key={k}><b>{T(ALERT_LABEL[k])}</b>: {alerts.filter((a) => a.kind === k).map((a) => `${a.code ? a.code + " " : ""}${a.name}${a.days != null ? ` (D-${a.days})` : ""}`).join(", ")}</div>)}
+      </div>
+    </FoldBox>
   );
 }
 

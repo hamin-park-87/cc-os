@@ -2,11 +2,13 @@ import { NextRequest, NextResponse } from "next/server";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { requireActiveAdmin } from "@/lib/auth/requireAdminApi";
 import { computeScorecard, REVIEW_KEYS, type ScInput, type ScReview } from "@/lib/scorecard";
+import { isContractViewerById } from "@/lib/contractRegistry/server";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
-// CC 평가 스코어카드 (운영진 전용). 크리에이터·브랜드 계정은 403 — 회수율 등 원가 숫자는 이 API로만 나감.
+// CC 평가 스코어카드 (운영진 전용). 크리에이터·브랜드 계정은 403.
+// 회수율(보수 대비 수익)은 계약 관리 열람자 3명에게만: 보수는 party_contracts 에서 읽고, 열람자가 아니면 recovery 키 자체를 응답에 넣지 않음.
 // GET ?to=YYYY-MM&period=YYYY-MM
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Row = Record<string, any>;
@@ -29,7 +31,7 @@ export async function GET(req: NextRequest) {
   const period = req.nextUrl.searchParams.get("period") || to;
 
   const [cr, ct, dl, snaps, fol, acct, br, asg, qp, rv, gt] = await Promise.all([
-    all(admin, "creators", "id, code, name, contract_date, monthly_quota, fixed_cost, dormant, status, category, user_id"),
+    all(admin, "creators", "id, code, name, contract_date, monthly_quota, dormant, status, category, user_id"),
     all(admin, "contents", "id, creator_id, kind, status, year_month, published_at, planned_date, brand_id, client, product, permalink, thumbnail_url, deal_id"),
     all(admin, "deals", "id, creator_id, title, brand, client, fee, share_company, dropped_at, upload_date, content_id"),
     all(admin, "content_metric_snapshots", "content_id, captured_at, views, milestone"),
@@ -41,6 +43,14 @@ export async function GET(req: NextRequest) {
     all(admin, "creator_reviews", "*"),
     all(admin, "creator_gate_events", "*"),
   ]);
+  // 월 보수: 계약 관리 열람자에게만 (CC 1명에 계약이 여러 줄이면 유효 → 시작일이 늦은 것)
+  const viewer = await isContractViewerById(admin, user.id);
+  const fee = new Map<string, number>();
+  if (viewer) {
+    const { data: pcs } = await admin.from("party_contracts").select("creator_id, fixed_amount, status, start_date").not("creator_id", "is", null);
+    for (const p of [...(pcs ?? [])].sort((a, b) => (a.status === "ended" ? 0 : 1) - (b.status === "ended" ? 0 : 1) || String(a.start_date ?? "").localeCompare(String(b.start_date ?? ""))))
+      fee.set(p.creator_id, Number(p.fixed_amount ?? 0));
+  }
   // 운영진 화면에서 제외하는 미디어 엔티티(ah!channel)는 평가 대상 아님
   const creators = cr.rows.filter((c) => c.category !== "media");
   // 비활성(로그인 차단) 계정과 연결된 CC 표시용
@@ -66,7 +76,7 @@ export async function GET(req: NextRequest) {
   ];
   const input: ScInput = {
     to, period,
-    creators: creators.map((c) => ({ id: c.id, code: c.code, name: c.name, contractDate: c.contract_date, monthlyQuota: c.monthly_quota, fixedCost: Number(c.fixed_cost ?? 0), dormant: !!c.dormant || (c.user_id && disabledIds.has(c.user_id)), status: c.status, category: c.category })),
+    creators: creators.map((c) => ({ id: c.id, code: c.code, name: c.name, contractDate: c.contract_date, monthlyQuota: c.monthly_quota, fixedCost: viewer ? (fee.get(c.id) ?? 0) : 0, dormant: !!c.dormant || (c.user_id && disabledIds.has(c.user_id)), status: c.status, category: c.category })),
     quotaPeriods: qp.rows.map((q) => ({ creatorId: q.creator_id, fromMonth: q.from_month, quota: q.quota, note: q.note })),
     contents: ct.rows.map((c) => ({ id: c.id, creatorId: c.creator_id, kind: c.kind, status: c.status, yearMonth: c.year_month, publishedAt: c.published_at, plannedDate: c.planned_date, brandName: c.client ?? bName.get(c.brand_id) ?? null, product: c.product, permalink: c.permalink, thumbnailUrl: c.thumbnail_url, dealId: c.deal_id })),
     deals: dl.rows.map((d) => ({ id: d.id, creatorId: d.creator_id, title: d.title, brand: d.brand, client: d.client, fee: Number(d.fee ?? 0), shareCompany: Number(d.share_company ?? 0), droppedAt: d.dropped_at, uploadDate: d.upload_date, contentId: d.content_id })),
@@ -80,5 +90,7 @@ export async function GET(req: NextRequest) {
     asOf: asOfCandidates.length ? asOfCandidates[asOfCandidates.length - 1] : null,
   };
   const result = computeScorecard(input);
-  return NextResponse.json({ ...result, me: user.email ?? "", dbReady: qp.ok && rv.ok && gt.ok }, { headers: { "Cache-Control": "no-store" } });
+  // 열람자가 아니면 회수율 키를 통째로 뺌 (null 로 보내지 않음)
+  const rows = viewer ? result.rows : result.rows.map(({ recovery: _drop, ...r }) => { void _drop; return r; });
+  return NextResponse.json({ ...result, rows, me: user.email ?? "", dbReady: qp.ok && rv.ok && gt.ok }, { headers: { "Cache-Control": "no-store" } });
 }

@@ -8,7 +8,7 @@ import { yen } from "@/lib/format";
 import { inp } from "./Modal";
 import {
   contractState, CONTRACT_STATE_UI, expiryState, daysToEnd,
-  saveCreatorContract, verifyCreatorContract, getCreatorContractChanges, CREATOR_CONTRACT_KEYS, type CreatorContract, type ContractChange,
+  saveCreatorContract, getCreatorContractChanges, CREATOR_CONTRACT_KEYS, type CreatorContract, type ContractChange,
   saveBrandContract, verifyBrandContract, getBrandMonthChanges, BRAND_CONTRACT_KEYS, type BrandContract, type BrandMonthChange,
 } from "@/lib/contracts";
 
@@ -51,48 +51,34 @@ const FIELD_LABEL: Record<string, string> = {
 };
 const fmtV = (v: unknown) => v === null || v === undefined || v === "" ? "—" : typeof v === "boolean" ? (v ? T("가능") : T("불가")) : v === "excl" ? T("세금 별도") : v === "incl" ? T("세금 포함") : String(v);
 
-/* ── 크리에이터 ── */
+/* ── 크리에이터 ── 운영 값(기간·월 건수·PR 상한·출근)만. 보수·계약서·서명은 「계약 관리」(열람 제한)에서 */
 export function CreatorContractCard({ creator: c, readonly, onSaved }: { creator: Creator; readonly?: boolean; onSaved?: () => void }) {
   const [edit, setEdit] = useState(false);
-  const [busy, setBusy] = useState(false);
   const [, setTick] = useState(0);
   const [hist, setHist] = useState<ContractChange[] | null>(null);
   const [showHist, setShowHist] = useState(false);
   useEffect(() => { if (!readonly) getCreatorContractChanges(c.id).then(setHist); }, [c.id, readonly]);
-  if (c.contractDocUrl === undefined && !readonly) return <NoDb />;
   const ex = expiryState(c.contractEnd);
   const left = daysToEnd(c.contractEnd);
-  async function verify() {
-    setBusy(true);
-    try { await verifyCreatorContract(c); setTick((t) => t + 1); onSaved?.(); } catch (e) { alert(T("저장 실패: ") + (e as Error).message); }
-    setBusy(false);
-  }
   const shift = c.shiftPerWeek != null || c.shiftRemote != null
     ? `${c.shiftPerWeek != null ? `${T("주")} ${c.shiftPerWeek}${T("회")}` : "—"}${c.shiftRemote != null ? ` · ${c.shiftRemote ? T("리모트 가능") : T("출근")}` : ""}` : null;
-  const fee = c.fixedCost ? `${yen(c.fixedCost)}${c.fixedCostTax ? ` (${c.fixedCostTax === "excl" ? T("세금 별도") : T("세금 포함")})` : ""}` : null;
   return (
     <div className="card pad ct-card">
       <div className="ct-head">
         <b>📄 {T("계약 카드")}</b>
-        {!readonly && <ContractStatePill x={c} />}
         {ex && <span className={`pill ${ex === "ended" ? "p-plan" : "p-warn"}`}><span className="d" />{ex === "ended" ? T("계약 만료") : `${T("계약 곧 만료")} · D-${left}`}</span>}
         {!readonly && <span className="ct-actions">
-          {c.contractDocUrl && <a className="btn sm" href={c.contractDocUrl} target="_blank" rel="noreferrer">↗ {T("계약서 열기")}</a>}
           {!edit && <button type="button" className="btn sm" onClick={() => setEdit(true)}>{T("수정")}</button>}
         </span>}
       </div>
       {edit ? <CreatorContractForm c={c} onCancel={() => setEdit(false)} onDone={() => { setEdit(false); setTick((t) => t + 1); getCreatorContractChanges(c.id).then(setHist); onSaved?.(); }} /> : <>
         <div className="ct-grid">
-          <Item k={T("체결일")} v={dash(ymd(c.contractSignedOn))} />
           <Item k={T("계약 기간")} v={c.contractDate || c.contractEnd ? `${ymd(c.contractDate) || "—"} ~ ${ymd(c.contractEnd) || "—"}` : dash(null)} />
           <Item k={T("월 게시 건수")} v={dash(c.monthlyQuota != null ? `${c.monthlyQuota}${T("건")}` : null)} />
           <Item k={T("그중 81degree PR 상한")} v={dash(c.prCap != null ? `${c.prCap}${T("건")}` : null)} />
           <Item k={T("출근 횟수")} v={dash(shift)} />
-          <Item k={T("고정 보수")} v={dash(fee)} />
-          <Item k={T("지급일")} v={dash(c.payCycle)} />
-          {!readonly && <Item k={T("계약서 링크")} v={c.contractDocUrl ? <a href={c.contractDocUrl} target="_blank" rel="noreferrer" className="ct-link">{c.contractDocUrl}</a> : dash(null)} />}
         </div>
-        {!readonly && <VerifyLine x={c} onVerify={verify} busy={busy} />}
+        {!readonly && <div style={{ fontSize: 11.5, color: "var(--faint)" }}>{T("보수·계약서·서명 상태는 「계약 관리」에서 관리합니다 (열람 권한자만).")}</div>}
         {readonly && <div style={{ fontSize: 11.5, color: "var(--faint)" }}>{T("계약 조건이 다르면 운영진에게 알려주세요.")}</div>}
       </>}
       {!readonly && !edit && hist && hist.length > 0 && <div className="ct-hist">
@@ -123,7 +109,6 @@ function CreatorContractForm({ c, onCancel, onDone }: { c: Creator; onCancel: ()
   }
   return (<div className="ct-form">
     <div className="ct-grid">
-      <label className="ct-item"><span className="ct-k">{T("체결일")}</span><input style={inp} type="date" value={ymd(f.contractSignedOn)} onChange={(e) => up("contractSignedOn", e.target.value || null)} /></label>
       <label className="ct-item"><span className="ct-k">{T("계약 시작")}</span><input style={inp} type="date" value={ymd(f.contractDate)} onChange={(e) => up("contractDate", e.target.value || null)} /></label>
       <label className="ct-item"><span className="ct-k">{T("계약 종료")}</span><input style={inp} type="date" value={ymd(f.contractEnd)} onChange={(e) => up("contractEnd", e.target.value || null)} /></label>
       <label className="ct-item"><span className="ct-k">{T("월 게시 건수")}</span><input style={inp} type="number" min={0} value={f.monthlyQuota ?? ""} onChange={(e) => up("monthlyQuota", numOrNull(e.target.value))} /></label>
@@ -131,17 +116,12 @@ function CreatorContractForm({ c, onCancel, onDone }: { c: Creator; onCancel: ()
       <label className="ct-item"><span className="ct-k">{T("출근 횟수 (주 n회)")}</span><input style={inp} type="number" min={0} step={0.5} value={f.shiftPerWeek ?? ""} onChange={(e) => up("shiftPerWeek", numOrNull(e.target.value))} /></label>
       <label className="ct-item"><span className="ct-k">{T("리모트")}</span><select style={inp} value={f.shiftRemote == null ? "" : f.shiftRemote ? "1" : "0"} onChange={(e) => up("shiftRemote", e.target.value === "" ? null : e.target.value === "1")}>
         <option value="">—</option><option value="1">{T("리모트 가능")}</option><option value="0">{T("출근")}</option></select></label>
-      <label className="ct-item"><span className="ct-k">{T("고정 보수 (¥/월)")}</span><input style={inp} type="number" min={0} value={f.fixedCost ?? ""} onChange={(e) => up("fixedCost", numOrNull(e.target.value) ?? 0)} /></label>
-      <label className="ct-item"><span className="ct-k">{T("세금 구분")}</span><select style={inp} value={f.fixedCostTax ?? ""} onChange={(e) => up("fixedCostTax", (e.target.value || null) as CreatorContract["fixedCostTax"])}>
-        <option value="">—</option><option value="excl">{T("세금 별도")}</option><option value="incl">{T("세금 포함")}</option></select></label>
-      <label className="ct-item"><span className="ct-k">{T("지급일")}</span><input style={inp} value={f.payCycle ?? ""} placeholder={T("예: 익월 10일")} onChange={(e) => up("payCycle", e.target.value || null)} /></label>
-      <label className="ct-item wide"><span className="ct-k">{T("계약서 링크 (구글 드라이브)")}</span><input style={inp} type="url" value={f.contractDocUrl ?? ""} placeholder="https://drive.google.com/…" onChange={(e) => up("contractDocUrl", e.target.value.trim() || null)} /></label>
     </div>
     <div className="ct-grid" style={{ marginTop: 6 }}>
       <label className="ct-item"><span className="ct-k">{T("적용 시작 월")}</span><input style={inp} type="month" value={from} onChange={(e) => setFrom(e.target.value)} /></label>
       <label className="ct-item"><span className="ct-k">{T("변경 사유 (필수 · 이력에 남음)")}</span><input style={inp} value={reason} placeholder={T("예: 계약서 대조 후 초기 입력")} onChange={(e) => setReason(e.target.value)} /></label>
     </div>
-    <div style={{ fontSize: 11.5, color: "var(--faint)", margin: "6px 0 10px" }}>{T("저장하면 「대조 필요」로 돌아갑니다. 월 게시 건수를 바꾸면 평가 화면의 월 약속 건수에도 적용 시작 월부터 반영됩니다.")}</div>
+    <div style={{ fontSize: 11.5, color: "var(--faint)", margin: "6px 0 10px" }}>{T("월 게시 건수를 바꾸면 평가 화면의 월 약속 건수에도 적용 시작 월부터 반영됩니다.")}</div>
     <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
       <button type="button" className="btn" onClick={onCancel}>{T("취소")}</button>
       <button type="button" className="btn acc" disabled={busy} onClick={save}>{busy ? T("저장 중…") : T("저장")}</button>
