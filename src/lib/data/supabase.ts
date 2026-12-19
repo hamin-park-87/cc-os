@@ -40,7 +40,7 @@ const mapBrand = (r: Row): Brand => ({
 });
 const mapCreator = (r: Row, ig?: Row): Creator => ({
   id: r.id, code: r.code, pic: r.pic, name: r.name, nameKanji: r.name_kanji, nameEn: r.name_en, addressEn: r.address_en, aliases: r.aliases ?? [], handle: r.handle, photoUrl: r.photo_url,
-  followers: r.followers ?? 0, status: r.status, dormant: !!r.dormant, dormantAt: r.dormant_at ?? null, category: r.category, tone: r.tone, intro: r.intro, aboutMe: r.about_me, myGoal: r.my_goal, bestWorks: r.best_works ?? [],
+  followers: r.followers ?? 0, status: r.status, dormant: !!r.dormant, dormantAt: r.dormant_at ?? null, contractState: r.contract_state === "ended" ? "ended" : "active", contractEndedOn: r.contract_ended_on ?? null, category: r.category, tone: r.tone, intro: r.intro, aboutMe: r.about_me, myGoal: r.my_goal, bestWorks: r.best_works ?? [],
   monthlyQuota: r.monthly_quota, contractDate: r.contract_date, startDate: r.start_date,
   email: r.email, phone: r.phone, address: r.address, bankAccount: r.bank_account, invoiceRegNo: r.invoice_reg_no,
   entityType: r.entity_type, withholding: r.withholding, contractEnd: r.contract_end,
@@ -109,7 +109,7 @@ async function qSnaps(): Promise<Row[]> {
 // 브랜드 계정은 계좌·주소·전화 같은 개인정보 없이 공개 칸만 받음. (directory가 아직 없으면 빈 목록으로 넘어감)
 // creators 는 필요한 칸만 지정해서 받음 → 금액·계약서 칸(삭제 전까지 남아 있는 옛 칸)이 브라우저로 오지 않게.
 // (아직 SQL을 안 돌려 없는 칸이 있으면 전체(*)로 다시 받고 금액 칸은 버림)
-const CREATOR_COLS = "id,code,pic,name,name_kanji,name_en,address_en,aliases,handle,photo_url,followers,status,dormant,dormant_at,category,tone,intro,about_me,my_goal,best_works,monthly_quota,contract_date,start_date,email,phone,address,bank_account,invoice_reg_no,entity_type,withholding,contract_end,slack_channel,sns,rates,pr_cap,shift_per_week,shift_remote,user_id";
+const CREATOR_COLS = "id,code,pic,name,name_kanji,name_en,address_en,aliases,handle,photo_url,followers,status,dormant,dormant_at,category,tone,intro,about_me,my_goal,best_works,monthly_quota,contract_date,start_date,email,phone,address,bank_account,invoice_reg_no,entity_type,withholding,contract_end,slack_channel,sns,rates,pr_cap,shift_per_week,shift_remote,user_id,contract_state,contract_ended_on";
 const MONEY_COLS = ["fixed_cost", "base_fee", "fixed_cost_tax", "pay_cycle", "contract_signed_on", "contract_doc_url", "contract_verified_at", "contract_verified_by"];
 async function qCreatorRows(): Promise<Row[]> {
   const probe = await getSupabase().from("creators").select(CREATOR_COLS).limit(1);

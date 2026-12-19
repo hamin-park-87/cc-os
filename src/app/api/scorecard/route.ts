@@ -23,6 +23,13 @@ async function all(admin: SupabaseClient, table: string, cols: string): Promise<
   return { rows: out, ok: true };
 }
 
+// 계약 상태 칸(contract_status_sync.sql)이 아직 없으면 예전 칸만으로 (계약종료 제외는 SQL 실행 후부터)
+async function creatorsWithState(admin: SupabaseClient) {
+  const base = "id, code, name, contract_date, contract_end, monthly_quota, dormant, status, category, user_id";
+  const r = await all(admin, "creators", base + ", contract_state, contract_ended_on");
+  return r.ok ? r : all(admin, "creators", base);
+}
+
 export async function GET(req: NextRequest) {
   const a = await requireActiveAdmin(req);
   if ("error" in a) return NextResponse.json({ error: a.error }, { status: a.status });
@@ -31,7 +38,7 @@ export async function GET(req: NextRequest) {
   const period = req.nextUrl.searchParams.get("period") || to;
 
   const [cr, ct, dl, snaps, fol, acct, br, asg, qp, rv, gt] = await Promise.all([
-    all(admin, "creators", "id, code, name, contract_date, monthly_quota, dormant, status, category, user_id"),
+    creatorsWithState(admin),
     all(admin, "contents", "id, creator_id, kind, status, year_month, published_at, planned_date, brand_id, client, product, permalink, thumbnail_url, deal_id"),
     all(admin, "deals", "id, creator_id, title, brand, client, fee, share_company, dropped_at, upload_date, content_id"),
     all(admin, "content_metric_snapshots", "content_id, captured_at, views, milestone"),
@@ -76,7 +83,7 @@ export async function GET(req: NextRequest) {
   ];
   const input: ScInput = {
     to, period,
-    creators: creators.map((c) => ({ id: c.id, code: c.code, name: c.name, contractDate: c.contract_date, monthlyQuota: c.monthly_quota, fixedCost: viewer ? (fee.get(c.id) ?? 0) : 0, dormant: !!c.dormant || (c.user_id && disabledIds.has(c.user_id)), status: c.status, category: c.category })),
+    creators: creators.map((c) => ({ id: c.id, code: c.code, name: c.name, contractDate: c.contract_date, monthlyQuota: c.monthly_quota, fixedCost: viewer ? (fee.get(c.id) ?? 0) : 0, dormant: !!c.dormant || (c.user_id && disabledIds.has(c.user_id)), status: c.status, category: c.category, contractState: c.contract_state === "ended" ? "ended" : "active", contractEndedOn: c.contract_ended_on ?? c.contract_end ?? null })),
     quotaPeriods: qp.rows.map((q) => ({ creatorId: q.creator_id, fromMonth: q.from_month, quota: q.quota, note: q.note })),
     contents: ct.rows.map((c) => ({ id: c.id, creatorId: c.creator_id, kind: c.kind, status: c.status, yearMonth: c.year_month, publishedAt: c.published_at, plannedDate: c.planned_date, brandName: c.client ?? bName.get(c.brand_id) ?? null, product: c.product, permalink: c.permalink, thumbnailUrl: c.thumbnail_url, dealId: c.deal_id })),
     deals: dl.rows.map((d) => ({ id: d.id, creatorId: d.creator_id, title: d.title, brand: d.brand, client: d.client, fee: Number(d.fee ?? 0), shareCompany: Number(d.share_company ?? 0), droppedAt: d.dropped_at, uploadDate: d.upload_date, contentId: d.content_id })),

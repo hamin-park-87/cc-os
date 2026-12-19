@@ -28,7 +28,7 @@ export const localDT = (iso?: string | null): string | null => {
   catch { return String(iso).slice(0, 16).replace("T", " "); }
 };
 export const CREATOR_STATUS_LABEL: Record<string, string> = {
-  active: "활동중", preparing: "계약준비", on_hold: "보류",
+  active: "계약중", preparing: "계약준비", on_hold: "보류",
 };
 
 // 크리에이터 이름 → 고유번호(CC001)·프로필사진 조회 (전역 등록 후 어디서나 사용)

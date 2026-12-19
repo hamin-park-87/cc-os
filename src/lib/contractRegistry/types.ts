@@ -45,12 +45,13 @@ export interface PartyEvent {
   reason: string | null;
   doc_url: string | null;
   applied_at: string | null;
+  disable_login?: boolean;       // 「로그인 계정도 비활성화」를 체크한 종료
   created_by: string | null;
   created_at: string;
 }
 // 크리에이터 화면(급여·비용·평가 회수율)에 합쳐 쓰는 금액 — viewer에게만 내려감
 export interface CreatorFee { fixedAmount: number | null; taxMode: "excl" | "incl" | null; payCycle: string | null }
-export interface ContractAlert { kind: "expiring" | "unsigned" | "nodoc" | "scheduled"; contractId: string; name: string; code: string | null; date?: string | null; days?: number | null }
+export interface ContractAlert { kind: "expiring" | "unsigned" | "nodoc" | "scheduled" | "overdue"; contractId: string; name: string; code: string | null; date?: string | null; days?: number | null }
 
 export const CATEGORY_TABS: { key: PartyCategory; label: string }[] = [
   { key: "creator", label: "크리에이터" }, { key: "media", label: "미디어" }, { key: "outsourcing", label: "업무위탁" }, { key: "staff", label: "운영" },
@@ -85,21 +86,27 @@ export function daysLeft(end: string | null | undefined, today = todayJst()): nu
   if (!end) return null;
   return Math.round((Date.parse(end.slice(0, 10)) - Date.parse(today)) / 86400000);
 }
-// 화면 상태: 종료(상태가 ended 이거나 종료일이 지남) / 만료 임박(D-30) / 미서명 / 유효 / 대기
-export function effectiveState(c: Pick<PartyContract, "status" | "end_date" | "sign_status">, today = todayJst()): "ended" | "expiring" | "unsigned" | "active" | "pending" {
+// 화면 상태: 계약종료(「종료」가 등록된 계약) / 종료일 경과(종료일이 지났는데 재계약·종료 등록이 없음 — 자동으로 끝내지 않음)
+//          / 미서명 / 만료 임박(D-30) / 계약중 / 대기
+export type ContractViewState = "ended" | "overdue" | "expiring" | "unsigned" | "active" | "pending";
+export function effectiveState(c: Pick<PartyContract, "status" | "end_date" | "sign_status">, today = todayJst()): ContractViewState {
   const d = daysLeft(c.end_date, today);
-  if (c.status === "ended" || (d != null && d < 0)) return "ended";
+  if (c.status === "ended") return "ended";
+  if (d != null && d < 0) return "overdue";
   if (c.sign_status === "unsigned") return "unsigned";
   if (d != null && d <= 30) return "expiring";
   return c.status === "pending" ? "pending" : "active";
 }
 
-// 알림 4종: 30일 이내 만료 / 미서명 / 계약서 링크 없음 / 「예정」 이력 적용일 7일 이내
-export function computeContractAlerts(contracts: PartyContract[], events: PartyEvent[], today = todayJst()): ContractAlert[] {
+// 알림 5종: 30일 이내 만료 / 미서명 / 계약서 링크 없음 / 「예정」 이력 적용일 7일 이내
+//          / 종료일이 지났는데 재계약도 종료도 등록되지 않음 (예정으로 등록돼 있으면 제외)
+export function computeContractAlerts(contracts: PartyContract[], events: Pick<PartyEvent, "contract_id" | "event_date" | "applied_at" | "event_type">[], today = todayJst()): ContractAlert[] {
   const out: ContractAlert[] = [];
   const live = contracts.filter((c) => effectiveState(c, today) !== "ended");
+  const pendingFix = new Set(events.filter((e) => !e.applied_at && (e.event_type === "renewal" || e.event_type === "end")).map((e) => e.contract_id));
   for (const c of live) {
     const d = daysLeft(c.end_date, today);
+    if (d != null && d < 0 && !pendingFix.has(c.id)) out.push({ kind: "overdue", contractId: c.id, name: c.party_name, code: c.party_code, date: c.end_date, days: d });
     if (d != null && d >= 0 && d <= 30) out.push({ kind: "expiring", contractId: c.id, name: c.party_name, code: c.party_code, date: c.end_date, days: d });
     if (c.sign_status === "unsigned") out.push({ kind: "unsigned", contractId: c.id, name: c.party_name, code: c.party_code });
     if (!c.doc_url) out.push({ kind: "nodoc", contractId: c.id, name: c.party_name, code: c.party_code });

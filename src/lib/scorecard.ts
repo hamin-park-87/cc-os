@@ -1,7 +1,9 @@
 // CC 평가 스코어카드 v1 — 계산 규칙 (서버 API와 연습용 예시 데이터 화면이 같이 씀)
 // 원칙: 읽기 집계만. 기존 데이터는 바꾸지 않음. 점수 환산·등급은 하지 않고 지표 원값만.
+// 계약종료 CC는 종료한 달까지만 집계 (보는 달 to 가 종료월 이후면 빠짐 → 지난 달 화면에는 남음)
+import { inContractMonth } from "./creatorState";
 
-export type ScCreator = { id: string; code?: string | null; name: string; contractDate?: string | null; monthlyQuota?: number | null; fixedCost?: number | null; dormant?: boolean; status?: string | null; category?: string | null };
+export type ScCreator = { id: string; code?: string | null; name: string; contractDate?: string | null; monthlyQuota?: number | null; fixedCost?: number | null; dormant?: boolean; status?: string | null; category?: string | null; contractState?: "active" | "ended" | null; contractEndedOn?: string | null };
 export type ScQuotaPeriod = { creatorId: string; fromMonth: string; quota: number; note?: string | null };
 export type ScContent = { id: string; creatorId: string; kind: string; status: string; yearMonth?: string | null; publishedAt?: string | null; plannedDate?: string | null; brandName?: string | null; product?: string | null; permalink?: string | null; thumbnailUrl?: string | null; dealId?: string | null };
 export type ScDeal = { id: string; creatorId: string | null; title?: string | null; brand?: string | null; client?: string | null; fee: number; shareCompany: number; droppedAt?: string | null; uploadDate?: string | null; contentId?: string | null };
@@ -30,7 +32,7 @@ export type ScNote = { type: "prorate" } | { type: "carry"; brand: string; date:
 export type ScPost = { id: string; date: string | null; ym: string; kind: string; brand?: string | null; product?: string | null; permalink?: string | null; thumbnailUrl?: string | null; carry?: boolean; views?: number; d7?: boolean };
 export type ScMonth = { ym: string; quota: number; achieved: number; planned: number; notes: ScNote[] };
 export type ScRow = {
-  id: string; code?: string | null; name: string; dormant: boolean; status?: string | null;
+  id: string; code?: string | null; name: string; dormant: boolean; status?: string | null; contractEnded?: boolean;
   contractDate: string | null; tier: "ROOKIE" | "GROWTH" | "CORE" | null; monthsElapsed: number | null;
   missing: ("contract_date" | "monthly_quota")[];      // 비어 있으면 「계약 정보 없음」 + 집계 제외
   quota: { promised: number; achieved: number; planned: number; rate: number | null; months: ScMonth[]; posts: ScPost[]; plannedPosts: ScPost[]; needDate: { id: string; title: string }[]; carry: number; prorate: boolean };
@@ -78,7 +80,7 @@ export function computeScorecard(inp: ScInput): ScResult {
   const asgTotal = new Map<string, number>();
   for (const a of inp.assignments) asgTotal.set(a.brandName + "|" + a.yearMonth, (asgTotal.get(a.brandName + "|" + a.yearMonth) ?? 0) + (a.quota || 0));
 
-  const rows: ScRow[] = inp.creators.map((cr) => {
+  const rows: ScRow[] = inp.creators.filter((cr) => inContractMonth(cr, inp.to)).map((cr) => {
     const missing: ScRow["missing"] = [];
     if (!cr.contractDate) missing.push("contract_date");
     if (!cr.monthlyQuota) missing.push("monthly_quota");
@@ -89,7 +91,7 @@ export function computeScorecard(inp: ScInput): ScResult {
     const itemAvg: ScRow["itemAvg"] = {};
     for (const k of REVIEW_KEYS) { const v = reviews.map((r) => r.scores[k]).filter((x): x is number => typeof x === "number"); if (v.length) itemAvg[k] = v.reduce((s, x) => s + x, 0) / v.length; }
     const base: ScRow = {
-      id: cr.id, code: cr.code, name: cr.name, dormant: !!cr.dormant, status: cr.status, contractDate: cr.contractDate ?? null,
+      id: cr.id, code: cr.code, name: cr.name, dormant: !!cr.dormant, status: cr.status, contractEnded: cr.contractState === "ended", contractDate: cr.contractDate ?? null,
       tier: null, monthsElapsed: null, missing,
       quota: { promised: 0, achieved: 0, planned: 0, rate: null, months: [], posts: [], plannedPosts: [], needDate: [], carry: 0, prorate: false },
       ontime: { ok: 0, total: 0, late: [] }, top: { hit: 0, n: 0, latestOnly: false, posts: [] },

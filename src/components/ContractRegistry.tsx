@@ -12,9 +12,13 @@ import {
 } from "@/lib/contractRegistry/types";
 import { listContracts, registerEvent, createContract, updateContractInfo, ContractForbidden } from "@/lib/contractRegistry/client";
 
-type Filter = "valid" | "soon" | "unsigned" | "nodoc" | "all";
+// 숫자 카드와 필터 칩은 같은 상태를 씀 (카드를 누르면 같은 이름의 칩이 켜짐)
+type Filter = "valid" | "soon" | "unsigned" | "ended" | "nodoc" | "all";
 const FILTERS: { k: Filter; l: string }[] = [
-  { k: "valid", l: "유효만" }, { k: "soon", l: "30일 이내 만료" }, { k: "unsigned", l: "미서명" }, { k: "nodoc", l: "계약서 링크 없음" }, { k: "all", l: "종료 포함" },
+  { k: "valid", l: "계약중" }, { k: "soon", l: "30일 이내 만료" }, { k: "unsigned", l: "미서명" }, { k: "ended", l: "계약종료" }, { k: "nodoc", l: "계약서 링크 없음" }, { k: "all", l: "종료 포함" },
+];
+const CARDS: { k: Filter; l: string; tone: string }[] = [
+  { k: "valid", l: "계약중", tone: "green" }, { k: "soon", l: "만료 임박 (30일)", tone: "yellow" }, { k: "unsigned", l: "미서명", tone: "red" }, { k: "ended", l: "계약종료", tone: "ended" },
 ];
 const md = (d?: string | null) => (d ? `${d.slice(5, 7)}/${d.slice(8, 10)}` : "");
 const ymd = (d?: string | null) => (d ? String(d).slice(0, 10) : "");
@@ -35,20 +39,22 @@ function fmtVal(kind: FieldKind | undefined, v: unknown): string {
 }
 const kindOf = (k: string): FieldKind | undefined => (k === "status" ? "status" : FIELDS.find((f) => f.key === k)?.kind);
 
+// 배지 이름·색은 크리에이터 관리와 같음: 계약중(초록) · 계약종료(진회색)
 function StateBadge({ c }: { c: PartyContract }) {
   const s = effectiveState(c);
-  if (s === "ended") return <span className="cr-badge gray">{T("종료")}</span>;
+  if (s === "ended") return <span className="cr-badge ended">{T("계약종료")}</span>;
+  if (s === "overdue") return <span className="cr-badge red" title={T("종료 처리 또는 재계약 등록이 필요합니다")}>⚠{T("종료일 경과")}</span>;
   if (s === "unsigned") return <span className="cr-badge red">⚠{T("미서명")}</span>;
   if (s === "expiring") return <span className="cr-badge yellow">{T("만료 임박")}</span>;
   if (s === "pending") return <span className="cr-badge gray">{T("대기")}</span>;
-  return <span className="cr-badge green">✅{T("유효")}</span>;
+  return <span className="cr-badge green">{T("계약중")}</span>;
 }
 function Period({ c }: { c: PartyContract }) {
   const d = daysLeft(c.end_date);
   const ended = effectiveState(c) === "ended";
   if (!c.start_date && !c.end_date) return dash;
   return <span className="cr-nowrap">{ended ? `~${md(c.end_date)}` : `${md(c.start_date)}~${md(c.end_date) || T("계속")}`}
-    {!ended && d != null && <span className={d <= 30 ? "cr-dday warn" : "cr-dday"}> (D-{d})</span>}</span>;
+    {!ended && d != null && (d < 0 ? <span className="cr-dday over"> (D+{-d})</span> : <span className={d <= 30 ? "cr-dday warn" : "cr-dday"}> (D-{d})</span>)}</span>;
 }
 const EVENT_MARK: Record<EventType, { m: string; cls: string }> = {
   initial: { m: "●", cls: "" }, raise: { m: "▲", cls: "up" }, cut: { m: "▼", cls: "down" }, renewal: { m: "↻", cls: "renew" }, change: { m: "◆", cls: "" }, end: { m: "■", cls: "gray" },
@@ -76,6 +82,7 @@ export function ContractRegistry({ creators, onForbidden }: { creators: Creator[
     return data.contracts.filter((c) => c.category === tab).filter((c) => {
       const s = effectiveState(c, today);
       if (filter === "all") return true;
+      if (filter === "ended") return s === "ended";
       if (s === "ended") return false;
       if (filter === "soon") { const d = daysLeft(c.end_date, today); return d != null && d <= 30; }
       if (filter === "unsigned") return c.sign_status === "unsigned";
@@ -89,6 +96,16 @@ export function ContractRegistry({ creators, onForbidden }: { creators: Creator[
     });
   }, [data, tab, filter]);
   const count = (k: PartyCategory) => data?.contracts.filter((c) => c.category === k && effectiveState(c) !== "ended").length ?? 0;
+  // 숫자 카드: 지금 보고 있는 탭 기준
+  const cardN = (k: Filter) => {
+    const today = todayJst();
+    const inTab = (data?.contracts ?? []).filter((c) => c.category === tab);
+    const live = inTab.filter((c) => effectiveState(c, today) !== "ended");
+    if (k === "valid") return live.length;
+    if (k === "soon") return live.filter((c) => { const d = daysLeft(c.end_date, today); return d != null && d <= 30; }).length;
+    if (k === "unsigned") return live.filter((c) => c.sign_status === "unsigned").length;
+    return inTab.length - live.length;
+  };
   const sel = data?.contracts.find((c) => c.id === selId) ?? null;
   const selEvents = useMemo(() => (data && sel ? data.events.filter((e) => e.contract_id === sel.id).sort((a, b) => b.event_date.localeCompare(a.event_date) || b.created_at.localeCompare(a.created_at)) : []), [data, sel]);
   const scheduledIds = useMemo(() => new Set((data?.events ?? []).filter((e) => !e.applied_at).map((e) => e.contract_id)), [data]);
@@ -116,6 +133,10 @@ export function ContractRegistry({ creators, onForbidden }: { creators: Creator[
             {CATEGORY_TABS.map((t) => <button key={t.key} className={tab === t.key ? "active" : ""} onClick={() => { setTab(t.key); setSelId(null); }}>{T(t.label)} <span className="cr-faint">{count(t.key)}</span></button>)}
           </div>
           <button className="btn sm acc" style={{ marginLeft: "auto" }} onClick={() => setNewOpen(true)}>＋ {T("새 계약")}</button>
+        </div>
+        <div className="cr-cards">
+          {CARDS.map((x) => <button key={x.k} type="button" className={`cr-card ${x.tone} ${filter === x.k ? "on" : ""}`} aria-pressed={filter === x.k}
+            onClick={() => setFilter(filter === x.k ? "valid" : x.k)}><span className="cr-card-l">{T(x.l)}</span><span className="cr-card-n">{cardN(x.k)}</span></button>)}
         </div>
         <div className="cr-filters">
           {FILTERS.map((f) => <button key={f.k} className={`cr-chip ${filter === f.k ? "on" : ""}`} onClick={() => setFilter(f.k)}>{T(f.l)}</button>)}
@@ -226,6 +247,7 @@ function EventForm({ c, onClose, onSaved }: { c: PartyContract; onClose: () => v
   const [doc, setDoc] = useState("");
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState("");
+  const [disableLogin, setDisableLogin] = useState(false); // 기본 꺼짐 — 체크했을 때만 비활성화
   const avail = FIELDS.filter((f) => !f.cats || f.cats.includes(c.category));
   const future = date > todayJst();
   const cur = c as unknown as Record<string, unknown>;
@@ -239,7 +261,7 @@ function EventForm({ c, onClose, onSaved }: { c: PartyContract; onClose: () => v
     if (!Object.keys(changes).length && type !== "end" && type !== "renewal") { setMsg(T("새 값을 하나 이상 입력해 주세요.")); return; }
     if (type === "end" && !keys.includes("end_date") && !c.end_date) changes.end_date = { after: date };
     setBusy(true); setMsg("");
-    try { await registerEvent({ contractId: c.id, eventDate: date, eventType: type, changes, reasonTags: tags, reason, docUrl: doc }); onSaved(); }
+    try { await registerEvent({ contractId: c.id, eventDate: date, eventType: type, changes, reasonTags: tags, reason, docUrl: doc, disableLogin: type === "end" && c.category === "creator" && disableLogin }); onSaved(); }
     catch (e) { setMsg(T("저장 실패: ") + (e as Error).message); }
     setBusy(false);
   }
@@ -253,6 +275,10 @@ function EventForm({ c, onClose, onSaved }: { c: PartyContract; onClose: () => v
             <button key={t} type="button" className={`cr-chip ${type === t ? "on" : ""}`} onClick={() => pickType(t)}>{EVENT_MARK[t].m} {T(EVENT_LABEL[t])}</button>)}</div>
         </Field>
       </div>
+      {type === "end" && c.category === "creator" && <label className="cr-check">
+        <input type="checkbox" checked={disableLogin} onChange={(e) => setDisableLogin(e.target.checked)} />
+        <span><b>{T("로그인 계정도 비활성화")}</b><br /><span className="cr-faint">{T("체크하면 이 크리에이터의 로그인 계정을 비활성화합니다 (미래 날짜면 그날). 다시 활성화는 계정·권한 화면에서.")}</span></span>
+      </label>}
       {future && <div className="cr-note">📅 {T("미래 날짜는 「예정」으로 저장되고, 그날 새벽(03:10)에 현재 조건에 반영됩니다. 그 전까지 현재 값은 바뀌지 않아요.")}</div>}
       <div className="cr-cond-h" style={{ margin: "6px 0 8px" }}>{T("바뀌는 항목")}</div>
       <div className="cr-chg">

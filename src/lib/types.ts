@@ -81,8 +81,11 @@ export interface Creator {
   photoUrl?: string | null;
   followers: number;
   status: CreatorStatus;
-  dormant?: boolean;              // 휴면(계약 종료 보관) — 활성 목록/신규선택에서 제외, 이력은 보존
+  dormant?: boolean;              // 휴면 — 계약은 유지, 활동만 잠시 중단 (크리에이터 관리에서 수동). 계약종료는 contractState
   dormantAt?: string | null;     // 휴면 처리일
+  // 계약 상태 (contract_status_sync.sql) — 계약 관리에서만 바뀜. 'ended' = 계약종료 (휴면과 별개)
+  contractState?: "active" | "ended";
+  contractEndedOn?: string | null; // 계약종료일
   category?: string;
   tone?: string;
   intro?: string;

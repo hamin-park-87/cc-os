@@ -40,7 +40,7 @@ function demoData() {
     mk("c5", { party_code: "CC009", party_name: "nanako", status: "ended", start_date: "2026-08-07", end_date: "2026-10-31", signed_on: "2026-08-07", fixed_amount: 100000, tax_mode: "excl" }),
     mk("c6", { party_code: "CC014", party_name: "rico", start_date: "2026-11-01", end_date: plus(11), signed_on: "2026-11-01", fixed_amount: 180000, tax_mode: "incl", shift_per_week: 1 }),
     mk("m1", { category: "media", party_code: "ME003", party_name: "ah!channel 편집", start_date: "2026-04-01", end_date: plus(190), signed_on: "2026-03-30", fixed_amount: 400000, tax_mode: "excl", monthly_quota_contract: 12 }),
-    mk("o1", { category: "outsourcing", party_code: "OS001", party_name: "디자인 위탁 A", start_date: "2026-05-01", end_date: plus(40), fixed_amount: 120000, tax_mode: "excl", work_title: "썸네일 디자인", billing_method: "월 정액 청구서", sign_status: "unknown" }),
+    mk("o1", { category: "outsourcing", party_code: "OS001", party_name: "디자인 위탁 A", start_date: "2026-05-01", end_date: plus(-5), fixed_amount: 120000, tax_mode: "excl", work_title: "썸네일 디자인", billing_method: "월 정액 청구서", sign_status: "unknown" }),
     mk("s1", { category: "staff", party_code: "PM003", party_name: "운영 스태프 B", start_date: "2026-07-01", end_date: plus(190), signed_on: "2026-06-25", fixed_amount: 280000, tax_mode: "incl", shift_per_week: 3, shift_remote: true }),
   ];
   const ev = (id: string, contract_id: string, event_date: string, event_type: EventType, changes: PartyEvent["changes"], o: Partial<PartyEvent> = {}): PartyEvent =>
@@ -82,14 +82,14 @@ export async function listContracts(): Promise<{ contracts: PartyContract[]; eve
 }
 const numify = (c: PartyContract): PartyContract => ({ ...c, fixed_amount: c.fixed_amount != null ? Number(c.fixed_amount) : null, shift_per_week: c.shift_per_week != null ? Number(c.shift_per_week) : null });
 
-export type NewEvent = { contractId: string; eventDate: string; eventType: EventType; changes: Record<string, { after: unknown }>; reasonTags: string[]; reason: string; docUrl: string };
+export type NewEvent = { contractId: string; eventDate: string; eventType: EventType; changes: Record<string, { after: unknown }>; reasonTags: string[]; reason: string; docUrl: string; disableLogin?: boolean };
 export async function registerEvent(x: NewEvent): Promise<void> {
   if (!isDb()) {
     const d = demoData(); const c = d.contracts.find((y) => y.id === x.contractId)!;
     const rec = c as unknown as Record<string, unknown>;
     const changes = Object.fromEntries(Object.entries(x.changes).map(([k, v]) => [k, { before: rec[k] ?? null, after: v.after }]));
     const applied = x.eventDate <= todayJst();
-    d.events.unshift({ id: "e" + Date.now(), contract_id: c.id, event_date: x.eventDate, event_type: x.eventType, changes, reason_tags: x.reasonTags, reason: x.reason || null, doc_url: x.docUrl || null, applied_at: applied ? new Date().toISOString() : null, created_by: "demo", created_at: new Date().toISOString() });
+    d.events.unshift({ id: "e" + Date.now(), contract_id: c.id, event_date: x.eventDate, event_type: x.eventType, changes, reason_tags: x.reasonTags, reason: x.reason || null, doc_url: x.docUrl || null, applied_at: applied ? new Date().toISOString() : null, disable_login: !!x.disableLogin, created_by: "demo", created_at: new Date().toISOString() });
     if (applied) { for (const [k, v] of Object.entries(changes)) rec[k] = v.after; if (x.eventType === "end") c.status = "ended"; if (x.eventType === "renewal") c.status = "active"; }
     return;
   }

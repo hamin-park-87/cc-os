@@ -5,7 +5,7 @@ import { Avatar } from "./Avatar";
 import { Modal, Field, inp } from "./Modal";
 import { ContentArchive } from "./ContentArchive";
 import { Spark, MiniSpark, Donut, Bars } from "./charts";
-import { fmt, kfmt, yen, engRate, monthOf, contentMonth, CREATOR_STATUS_LABEL, registerCreatorCodes, withCode, creatorCode, localDT, canonicalIgUrl } from "@/lib/format";
+import { fmt, kfmt, yen, engRate, monthOf, contentMonth, registerCreatorCodes, withCode, creatorCode, localDT, canonicalIgUrl } from "@/lib/format";
 import { UNIT_PRICE, ALL_BRANDS, BRAND_COLOR, accounts as ACCOUNTS } from "@/lib/data/seed";
 import { supabaseConfigured, getSupabase } from "@/lib/supabase/client";
 import { saveCreator, deleteCreator, patchCreator, setCreatorDormant, saveDeal, deleteDeal, setDealStep, setAssignment, createDealContent, saveBrand, deleteBrand, getBrandProducts, addBrandProduct, deleteBrandProduct, getProductAssignments, setProductAssignment, getSecondaryRequests, createSecondaryRequest, setSecondaryStatus, setSecondaryAdCode, setCreatorConsent, tagContentBrand, getAccounts, type AccountRow, setBrandMonthly, createPlannedContent, updateContentSchedule, updateDealSchedule, deleteContent, uploadAttachment, patchContentFields, getOrientSheets, addOrientSheet, deleteOrientSheet, translateOrientSheet, translateAllOrientSheets, getFeedback, getFeedbackFull, saveFeedback, type FeedbackAttachment, bulkShip, getAccountSeries, getAudience, exportDealsXlsx, getDealShareUrl, logManualDealStep, autoAdvanceDealStep, setDealDropped } from "@/lib/data/writes";
@@ -23,6 +23,8 @@ import { ScorecardView } from "./Scorecard";
 import { OrientCard, orientText } from "./OrientCard";
 import { CreatorContractCard, BrandContractCard, ContractStatePill } from "./ContractCard";
 import type { ContractAlert } from "@/lib/contractRegistry/types";
+import { CreatorStateBadge } from "./CreatorStateBadge";
+import { creatorStateKey, isContractEnded, inContractMonth } from "@/lib/creatorState";
 import { BrandSelect, splitBrands } from "./BrandSelect";
 import { brandActiveIn } from "@/lib/contracts";
 
@@ -44,10 +46,6 @@ function Kpi({ lab, val, unit, delta, dir, spark }: { lab: string; val: string |
 const Placeholder = ({ name }: { name: string }) => (
   <div className="placeholder">{name} — {T("화면 구현 예정 (프로토타입 참고)")}</div>
 );
-const statusPill = (s: Creator["status"]) => {
-  const cls = s === "active" ? "p-ok" : s === "preparing" ? "p-acc" : "p-plan";
-  return <span className={`pill ${cls}`}><span className="d" />{T(CREATOR_STATUS_LABEL[s])}</span>;
-};
 const md = (dt?: string) => dt ? `${+dt.slice(5, 7)}/${+dt.slice(8, 10)}` : "—";
 const ymd = (dt?: string | null) => dt ? dt.slice(0, 10).replace(/-/g, "/") : "—"; // 2026/08/27
 const md2 = (dt?: string | null) => dt ? `${+dt.slice(5, 7)}/${+dt.slice(8, 10)}` : "—"; // 12/10 (표에서 폭 절약, 전체 날짜는 마우스를 올리면)
@@ -358,12 +356,18 @@ function RosterTable({ creators, full, contents }: { creators: Creator[]; full?:
   const [sel, setSel] = useState<Set<string>>(new Set());
   const [sortBy, setSortBy] = useState<"code" | "followers" | "name" | "status">("code");
   const [showDormant, setShowDormant] = useState(false);
+  const [showEnded, setShowEnded] = useState(false);
   const codeNum = (c: Creator) => { const m = c.code?.match(/\d+/); return m ? +m[0] : Infinity; };
-  const visible = showDormant ? creators : creators.filter((c) => !c.dormant); // 기본은 휴면 숨김
+  // 기본은 휴면·계약종료 숨김. 「휴면 포함」「종료 포함」으로 각각 보이기 (계약종료가 휴면보다 우선)
+  const visible = creators.filter((c) => {
+    const k = creatorStateKey(c);
+    return k === "ended" ? showEnded : k === "dormant" ? showDormant : true;
+  });
+  const STATE_ORDER: Record<string, number> = { active: 0, preparing: 1, on_hold: 2, dormant: 3, ended: 4 };
   const list = [...visible].sort((a, b) => {
     if (sortBy === "followers") return (b.followers ?? 0) - (a.followers ?? 0);
     if (sortBy === "name") return a.name.localeCompare(b.name);
-    if (sortBy === "status") return (a.status === "active" ? 0 : 1) - (b.status === "active" ? 0 : 1) || codeNum(a) - codeNum(b);
+    if (sortBy === "status") return STATE_ORDER[creatorStateKey(a)] - STATE_ORDER[creatorStateKey(b)] || codeNum(a) - codeNum(b);
     return codeNum(a) - codeNum(b) || (a.pic ?? 0) - (b.pic ?? 0); // code
   });
   const toggle = (id: string) => setSel((s) => { const n = new Set(s); n.has(id) ? n.delete(id) : n.add(id); return n; });
@@ -378,10 +382,8 @@ function RosterTable({ creators, full, contents }: { creators: Creator[]; full?:
       setSel(new Set()); setTick((t) => t + 1);
     } catch (e) { alert(T("삭제 실패: ") + (e as Error).message); setTick((t) => t + 1); }
   }
-  const nActive = creators.filter((c) => c.status === "active").length;
-  const nPreparing = creators.filter((c) => c.status === "preparing").length;
-  const nHold = creators.filter((c) => c.status === "on_hold").length;
-  const nDormant = creators.filter((c) => c.dormant).length;
+  const nState = (k: string) => creators.filter((c) => creatorStateKey(c) === k).length;
+  const nActive = nState("active"), nPreparing = nState("preparing"), nHold = nState("on_hold"), nDormant = nState("dormant"), nEnded = nState("ended");
   async function toggleDormant(c: Creator) {
     const next = !c.dormant;
     if (next && !confirm(`${c.name} ${T("님을 휴면 처리할까요? 목록에서 숨겨지지만 제작 일정 등 이력·연동 데이터는 그대로 보존됩니다.")}`)) return;
@@ -397,10 +399,10 @@ function RosterTable({ creators, full, contents }: { creators: Creator[]; full?:
       </span></div>}
     {full && <div className="grid-kpi" style={{ marginBottom: 16 }}>
       <Kpi lab={T("전체")} val={String(creators.length)} />
-      <Kpi lab={T("활동중")} val={String(nActive)} />
-      <Kpi lab={T("계약준비")} val={String(nPreparing)} />
-      <Kpi lab={T("보류")} val={String(nHold)} />
+      <Kpi lab={T("계약중")} val={String(nActive)} />
       <Kpi lab={T("휴면")} val={String(nDormant)} />
+      <Kpi lab={T("계약종료")} val={String(nEnded)} />
+      {nPreparing + nHold > 0 && <Kpi lab={T("계약준비 · 보류")} val={String(nPreparing + nHold)} />}
     </div>}
     {full && <div className="filterbar">
       <select value={sortBy} onChange={(e) => setSortBy(e.target.value as typeof sortBy)}>
@@ -409,7 +411,8 @@ function RosterTable({ creators, full, contents }: { creators: Creator[]; full?:
         <option value="name">{T("이름순")}</option>
         <option value="status">{T("상태순")}</option>
       </select>
-      <button className={`chip ${showDormant ? "p-acc" : ""}`} style={{ cursor: "pointer", border: 0 }} onClick={() => setShowDormant((v) => !v)}>{T("휴면 포함 보기")}{nDormant ? ` (${nDormant})` : ""}</button>
+      <button className={`chip ${showDormant ? "p-acc" : ""}`} style={{ cursor: "pointer", border: 0 }} aria-pressed={showDormant} onClick={() => setShowDormant((v) => !v)}>{T("휴면 포함")}{nDormant ? ` (${nDormant})` : ""}</button>
+      <button className={`chip ${showEnded ? "p-acc" : ""}`} style={{ cursor: "pointer", border: 0 }} aria-pressed={showEnded} onClick={() => setShowEnded((v) => !v)}>{T("종료 포함")}{nEnded ? ` (${nEnded})` : ""}</button>
       <span className="count">{list.length}{T("명")}</span>
     </div>}
     <div className="tablewrap"><table><thead><tr>
@@ -417,15 +420,14 @@ function RosterTable({ creators, full, contents }: { creators: Creator[]; full?:
       <th>{T("번호")}</th><th>{T("크리에이터")}</th><th>SNS</th><th>{T("팔로워")}</th><th>{T("상태")}</th><th>{T("카테고리")}</th>{full && <><th>{T("월 계약수량")}</th><th>{T("계약서")}</th><th></th></>}
     </tr></thead><tbody>
       {list.map((c) => (
-        <tr key={c.id} style={{ ...(full && sel.has(c.id) ? { background: "var(--accent-weak)" } : {}), ...(c.dormant ? { opacity: 0.55 } : {}) }}>
+        <tr key={c.id} style={{ ...(full && sel.has(c.id) ? { background: "var(--accent-weak)" } : {}), ...(c.dormant || isContractEnded(c) ? { opacity: 0.55 } : {}) }}>
           {full && <td><input type="checkbox" checked={sel.has(c.id)} onChange={() => toggle(c.id)} aria-label={`${c.name} ${T("선택")}`} /></td>}
           <td className="num" style={{ color: "var(--faint)", fontWeight: 600 }}>{c.code ?? "—"}</td>
           <td><span style={{ display: "flex", alignItems: "center", gap: 9 }}><Avatar creator={c} size={28} radius={8} />
-            {full ? <b style={{ cursor: "pointer", color: "var(--accent-ink)", textDecoration: "underline", textUnderlineOffset: 2 }} onClick={() => setDetail(c)}>{c.name}</b> : <b>{c.name}</b>}
-            {c.dormant && <span className="pill p-plan" style={{ fontSize: 10 }}><span className="d" />{T("휴면")}</span>}</span></td>
+            {full ? <b style={{ cursor: "pointer", color: "var(--accent-ink)", textDecoration: "underline", textUnderlineOffset: 2 }} onClick={() => setDetail(c)}>{c.name}</b> : <b>{c.name}</b>}</span></td>
           <td><SnsBadges c={c} /></td>
           <td className="num">{fmt(c.followers)}</td>
-          <td>{statusPill(c.status)}</td>
+          <td><CreatorStateBadge c={c} /></td>
           <td>{c.category ?? "—"}</td>
           {full && <><td className="num">{c.monthlyQuota ?? "—"}</td>
             <td style={{ cursor: "pointer" }} onClick={() => setDetail(c)}><ContractStatePill x={{}} end={c.contractEnd} /></td>
@@ -433,7 +435,8 @@ function RosterTable({ creators, full, contents }: { creators: Creator[]; full?:
               <button className="btn" style={{ padding: "6px 11px", fontSize: 12, marginRight: 2 }} onClick={() => setDetail(c)}>{T("상세")}</button>
               <RowMenu items={[
                 { label: T("수정"), onClick: () => setEdit(c) },
-                { label: c.dormant ? T("휴면 해제") : T("휴면 처리"), onClick: () => toggleDormant(c) },
+                // 계약종료 CC는 휴면 전환이 의미 없으므로 숨김
+                ...(isContractEnded(c) ? [] : [{ label: c.dormant ? T("휴면 해제") : T("휴면 처리"), onClick: () => toggleDormant(c) }]),
               ]} /></td></>}
         </tr>
       ))}
@@ -524,7 +527,7 @@ function CreatorDetailModal({ creator: c, contents, onClose, onEdit, onSaved }: 
       <div style={{ display: "flex", alignItems: "center", gap: 14, marginBottom: 16 }}>
         <Avatar creator={c} name={c.name} size={56} radius={15} />
         <div style={{ flex: 1 }}>
-          <div style={{ fontWeight: 700, fontSize: 17 }}>{c.code ? <span style={{ color: "var(--faint)", fontWeight: 600, marginRight: 6 }}>{c.code}</span> : null}{c.name} {statusPill(c.status)}</div>
+          <div style={{ fontWeight: 700, fontSize: 17 }}>{c.code ? <span style={{ color: "var(--faint)", fontWeight: 600, marginRight: 6 }}>{c.code}</span> : null}{c.name} <CreatorStateBadge c={c} /></div>
           <div style={{ color: "var(--faint)", fontSize: 12.5, marginTop: 3 }}>{c.handle} · {T("팔로워")} {fmt(c.followers)} · {c.category ?? "—"}</div>
           <div style={{ marginTop: 6 }}><SnsBadges c={c} /></div>
         </div>
@@ -920,7 +923,7 @@ function CreatorEditModal({ creator, all, onClose, onSaved }: { creator: Creator
         <Field label={T("인스타 핸들")}><input style={inp} value={f.handle ?? ""} onChange={(e) => up("handle", e.target.value)} /></Field>
         <Field label={T("소통 슬랙 채널 ID")}><input style={inp} placeholder="C0XXXXXXXXX" value={f.slackChannel ?? ""} onChange={(e) => up("slackChannel", e.target.value)} /></Field>
         <Field label={T("팔로워")}><input style={inp} type="number" value={f.followers} onChange={(e) => up("followers", +e.target.value)} /></Field>
-        <Field label={T("상태")}><select style={inp} value={f.status} onChange={(e) => up("status", e.target.value)}><option value="active">{T("활동중")}</option><option value="preparing">{T("계약준비")}</option><option value="on_hold">{T("보류")}</option></select></Field>
+        <Field label={T("상태")}><select style={inp} value={f.status} onChange={(e) => up("status", e.target.value)}><option value="active">{T("계약중")}</option><option value="preparing">{T("계약준비")}</option><option value="on_hold">{T("보류")}</option></select></Field>
         <Field label={T("주력 카테고리")}><input style={inp} value={f.category ?? ""} onChange={(e) => up("category", e.target.value)} /></Field>
         <Field label={T("콘텐츠 톤")}><input style={inp} value={f.tone ?? ""} onChange={(e) => up("tone", e.target.value)} /></Field>
         <Field label={T("월 계약 수량")}><input style={inp} type="number" value={f.monthlyQuota ?? ""} onChange={(e) => up("monthlyQuota", e.target.value === "" ? null : +e.target.value)} /></Field>
@@ -1493,7 +1496,7 @@ function AssignEditor({ d, month }: { d: Bundle; month: string }) {
   const [pa, setPa] = useState<Record<string, number>>({}); // `${productId}|${creatorName}` → qty
   const codeNum = (c: Creator) => { const m = c.code?.match(/\d+/); return m ? +m[0] : Infinity; };
   const qOf = (name: string) => d.assignments.find((a) => a.brandId === brand && a.creatorId === name && a.yearMonth === month)?.quota ?? 0;
-  const actives = d.creators.filter((c) => c.status === "active" && !c.dormant).sort((a, b) => {
+  const actives = d.creators.filter((c) => c.status === "active" && !c.dormant && inContractMonth(c, month)).sort((a, b) => {
     if (sortBy === "name") return a.name.localeCompare(b.name);
     if (sortBy === "assigned") return qOf(b.name) - qOf(a.name);
     return codeNum(a) - codeNum(b); // code
@@ -1981,7 +1984,7 @@ function ScheduleEditor({ d, creatorName, brandName, readonly, includeDeals, mon
         const keep = new Set(rows.filter((r) => r.type === "brand" && r.month === fMonth).map((r) => r.target));
         return <BrandSelect brands={opts} month={fMonth} keep={keep} allLabel={T("전체 브랜드")} value={fBrand} onChange={setFBrand} />;
       })()}
-      {!creatorName && <select value={fCreator} onChange={(e) => setFCreator(e.target.value)}><option value="">{T("전체 크리에이터")}</option>{d.creators.sort(cmpCreatorByCode).map((c) => <option key={c.id} value={c.name}>{withCode(c.name)}</option>)}</select>}
+      {!creatorName && <select value={fCreator} onChange={(e) => setFCreator(e.target.value)}><option value="">{T("전체 크리에이터")}</option>{[...d.creators].filter((c) => inContractMonth(c, fMonth) || c.name === fCreator).sort(cmpCreatorByCode).map((c) => <option key={c.id} value={c.name}>{withCode(c.name)}</option>)}</select>}
       <select value={fStatus} onChange={(e) => setFStatus(e.target.value as "" | "up" | "plan")}><option value="">{T("전체 상태")}</option><option value="plan">{T("진행중")}</option><option value="up">{T("업로드")}</option></select>
       <span className="count">{items.length}{T("건")}</span>
       <span className="subtabs" style={{ margin: 0, border: 0, marginLeft: "auto" }}>
@@ -2772,9 +2775,9 @@ function InviteModal({ onClose, onSaved, creators, brands, canMakeAdmin }: { onC
 }
 
 // 계약 관리 알림 (계약 열람자 3명에게만 전달됨): 30일 이내 만료 · 미서명 · 계약서 링크 없음 · 「예정」 적용 7일 이내
-const ALERT_LABEL: Record<ContractAlert["kind"], string> = { expiring: "30일 이내 만료", unsigned: "미서명", nodoc: "계약서 링크 없음", scheduled: "예정된 변경 7일 이내" };
+const ALERT_LABEL: Record<ContractAlert["kind"], string> = { overdue: "종료 처리 또는 재계약 등록이 필요합니다", expiring: "30일 이내 만료", unsigned: "미서명", nodoc: "계약서 링크 없음", scheduled: "예정된 변경 7일 이내" };
 function ContractAlertBox({ alerts, onOpen }: { alerts: ContractAlert[]; onOpen?: () => void }) {
-  const kinds = (["expiring", "unsigned", "scheduled", "nodoc"] as const).filter((k) => alerts.some((a) => a.kind === k));
+  const kinds = (["overdue", "expiring", "unsigned", "scheduled", "nodoc"] as const).filter((k) => alerts.some((a) => a.kind === k));
   const summary = kinds.map((k) => `${T(ALERT_LABEL[k])} ${alerts.filter((a) => a.kind === k).length}`).join(" · ");
   return (
     <FoldBox style={{ padding: "10px 14px", borderRadius: 11, background: "var(--warning-weak)", borderLeft: "3px solid var(--warning)", marginBottom: 16, fontSize: 12.5 }}
@@ -2782,7 +2785,7 @@ function ContractAlertBox({ alerts, onOpen }: { alerts: ContractAlert[]; onOpen?
       title={<div style={{ display: "flex", alignItems: "center", gap: 8, fontWeight: 700, fontSize: 13, marginBottom: 6 }}>🔒 {T("계약 알림")} <span style={{ fontWeight: 500, color: "var(--muted)", fontSize: 11.5 }}>({T("계약 관리 열람자에게만 보여요")})</span>
         {onOpen && <button className="btn sm" style={{ marginLeft: "auto" }} onClick={onOpen}>{T("계약 관리")} →</button>}</div>}>
       <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-        {kinds.map((k) => <div key={k}><b>{T(ALERT_LABEL[k])}</b>: {alerts.filter((a) => a.kind === k).map((a) => `${a.code ? a.code + " " : ""}${a.name}${a.days != null ? ` (D-${a.days})` : ""}`).join(", ")}</div>)}
+        {kinds.map((k) => <div key={k}><b>{T(ALERT_LABEL[k])}</b>: {alerts.filter((a) => a.kind === k).map((a) => `${a.code ? a.code + " " : ""}${a.name}${a.days != null ? (a.days < 0 ? ` (D+${-a.days})` : ` (D-${a.days})`) : ""}`).join(", ")}</div>)}
       </div>
     </FoldBox>
   );
@@ -3303,7 +3306,7 @@ function DealEditModal({ deal, deals, contents, creators, onClose, onSaved, defa
     } catch (e) { alert(T("공유 링크 생성 실패: ") + (e as Error).message); }
   }
   // 신규 선택에서 휴면 제외(단, 편집 중인 기존 안건의 담당 크리에이터가 휴면이어도 선택 유지)
-  const sortedCreators = [...creators].filter((c) => !c.dormant || c.name === f.creatorName).sort(cmpCreatorByCode);
+  const sortedCreators = [...creators].filter((c) => (!c.dormant && !isContractEnded(c)) || c.name === f.creatorName).sort(cmpCreatorByCode);
   const up = (k: keyof Deal, v: unknown) => setF((s) => { const n = { ...s, [k]: v } as Deal; if (isNew) { try { localStorage.setItem(DRAFT_KEY, JSON.stringify(n)); } catch { /* noop */ } } return n; });
   async function save() {
     try {
