@@ -4,6 +4,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Bundle } from "./dashboards";
 import { Modal } from "./Modal";
+import { CreatorStateBadge } from "./CreatorStateBadge";
 import { T } from "@/lib/i18n";
 import { fmt, yen } from "@/lib/format";
 import { supabaseConfigured, getSupabase } from "@/lib/supabase/client";
@@ -58,7 +59,7 @@ function mockInput(d: Bundle, to: string, period: string, reviews: ScReview[], g
   const cid = new Map(d.creators.map((c) => [c.name, c.id]));
   return {
     to, period, reviews, gates, asOf: new Date().toISOString(), quotaPeriods: [], reach: [],
-    creators: d.creators.filter((c) => c.category !== "media").map((c) => ({ id: c.id, code: c.code, name: c.name, contractDate: c.contractDate ?? demoContract[c.name] ?? null, monthlyQuota: c.monthlyQuota, fixedCost: c.fixedCost || 100000, dormant: c.dormant, status: c.status })),
+    creators: d.creators.filter((c) => c.category !== "media").map((c) => ({ id: c.id, code: c.code, name: c.name, contractDate: c.contractDate ?? demoContract[c.name] ?? null, monthlyQuota: c.monthlyQuota, fixedCost: c.fixedCost || 100000, dormant: c.dormant, status: c.status, contractState: c.contractState, contractEndedOn: c.contractEndedOn ?? c.contractEnd })),
     contents: d.contents.map((c) => ({ id: c.id, creatorId: cid.get(c.creatorName) ?? c.creatorId, kind: c.kind, status: c.status, publishedAt: c.publishedAt, plannedDate: c.plannedDate && /^\d{4}-/.test(c.plannedDate) ? c.plannedDate : null,
       // 예시: merumi 8월 게시물 1건을 7월 배정분으로 → 「이월」 표시 확인용
       yearMonth: c.yearMonth ?? (c.id === "ct7" ? "2026-07" : null), brandName: c.brandName || c.brandId, product: c.product, permalink: c.permalink, thumbnailUrl: c.thumbnailUrl })),
@@ -141,7 +142,7 @@ export function ScorecardView({ d }: { d: Bundle }) {
       {r.gates.length > 0 && <span className="sc-gate-dot" title={`${T("게이트 기록")} ${r.gates.length}${T("건")}`} />}
       <span className="sc-code">{r.code}</span><b>{r.name}</b>
       {r.tier && <span className={`sc-tier t-${r.tier.toLowerCase()}`}>{r.tier}</span>}
-      {r.dormant && <span className="chip" style={{ fontSize: 11 }}>{T("휴면")}</span>}
+      {(r.contractEnded || r.dormant) && <CreatorStateBadge state={r.contractEnded ? "ended" : "dormant"} small />}
     </button>
   );
   const quotaCell = (r: ScRow) => r.missing.length

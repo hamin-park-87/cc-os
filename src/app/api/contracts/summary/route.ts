@@ -13,7 +13,7 @@ export async function GET(req: NextRequest) {
   await sb.rpc("apply_due_party_contract_events");
   const [c, e] = await Promise.all([
     sb.from("party_contracts").select("*"),
-    sb.from("party_contract_events").select("id, contract_id, event_date, applied_at").is("applied_at", null),
+    sb.from("party_contract_events").select("id, contract_id, event_date, event_type, applied_at").is("applied_at", null),
   ]);
   if (c.error) return NextResponse.json({ error: c.error.message }, { status: 500 });
   const contracts = (c.data ?? []) as PartyContract[];

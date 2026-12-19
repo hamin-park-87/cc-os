@@ -838,3 +838,22 @@
   .cr-chg-row{grid-template-columns:1fr 1fr; }
   .cr-chg-row.head{display:none}
 }
+
+/* ── 계약 상태 3단계 · 공통 배지: 계약중(초록 p-ok) · 휴면(회색 p-plan) · 계약종료(진회색 p-ended) ── */
+.p-ended{background:#4B5563; color:#F3F4F6}
+.cr-badge.ended{background:#4B5563; color:#F3F4F6}
+.cr-dday.over{color:var(--critical); font-weight:700}
+/* 계약 관리 탭 줄: 세로 스크롤(▲▼ 막대)이 생기지 않게 — 탭 밑줄은 그림자로 그려 넘침을 없앰 */
+.cr-top .subtabs{overflow-x:auto; overflow-y:hidden; border-bottom:0; box-shadow:inset 0 -1px 0 var(--border); scrollbar-width:none}
+.cr-top .subtabs::-webkit-scrollbar{display:none}
+.cr-top .subtabs button{margin-bottom:0}
+/* 계약 관리 숫자 카드 4개 (누르면 그 상태만) */
+.cr-cards{display:grid; grid-template-columns:repeat(4, minmax(0,1fr)); gap:8px; margin-bottom:8px}
+.cr-card{font:inherit; text-align:left; display:flex; flex-direction:column; gap:2px; padding:8px 12px; border-radius:10px; border:1px solid var(--border); background:var(--surface); cursor:pointer; border-left-width:3px}
+.cr-card.green{border-left-color:var(--success)} .cr-card.yellow{border-left-color:var(--warning)} .cr-card.red{border-left-color:var(--critical)} .cr-card.ended{border-left-color:#4B5563}
+.cr-card.on{background:var(--accent-weak); border-color:var(--accent)}
+.cr-card-l{font-size:11.5px; font-weight:700; color:var(--muted)}
+.cr-card-n{font-size:20px; font-weight:800; font-variant-numeric:tabular-nums; line-height:1.1}
+.cr-check{display:flex; gap:10px; align-items:flex-start; font-size:12.5px; padding:10px 12px; border-radius:9px; border:1px solid var(--critical); background:var(--critical-weak); margin-bottom:12px; cursor:pointer}
+.cr-check input{margin-top:3px}
+@media (max-width:560px){ .cr-cards{grid-template-columns:repeat(2, minmax(0,1fr))} }
