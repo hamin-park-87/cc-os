@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse, after } from "next/server";
 import { getAdminClient } from "@/lib/supabase/admin";
-import { baseModal, editModal, monthDates, parseKey, picked, propose, todayJst } from "@/lib/shift/core";
-import { loadState, redraw, saveDays, slack, verifySlack } from "@/lib/shift/server";
+import { baseModal, editModal, monthDates, parseKey, picked, pickedTime, propose, timeModal, todayJst } from "@/lib/shift/core";
+import { loadState, redraw, saveDays, saveTime, slack, verifySlack } from "@/lib/shift/server";
 
 export const runtime = "nodejs";
 export const maxDuration = 30;
@@ -20,7 +20,13 @@ export async function POST(req: NextRequest) {
   const key = parseKey(act ? act.value : isSubmit ? p.view?.private_metadata : undefined);
   if (!key) return done();
   const { creatorId, ym } = key, user = String(p.user?.id ?? ""), today = todayJst(), sb = getAdminClient();
-  const viewError = (text: string) => NextResponse.json({ response_action: "errors", errors: { [String(p.view?.blocks?.[0]?.block_id ?? "base")]: text } });
+  // 오류 표시는 입력칸(input) 아래에만 붙일 수 있음. 입력칸이 없는 창이면 창 내용을 안내문으로 바꿈
+  const viewError = (text: string, at?: string) => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const block = at ?? (p.view?.blocks ?? []).find((b: any) => b.type === "input")?.block_id;
+    if (block) return NextResponse.json({ response_action: "errors", errors: { [block]: text } });
+    return NextResponse.json({ response_action: "update", view: { type: "modal", title: { type: "plain_text", text: "出勤ボット" }, close: { type: "plain_text", text: "閉じる" }, blocks: [{ type: "section", text: { type: "mrkdwn", text } }] } });
+  };
   const tell = (text: string) => { if (p.channel?.id) after(() => slack("chat.postEphemeral", { channel: p.channel.id, user, text })); return done(); };
 
   try {
@@ -32,8 +38,11 @@ export async function POST(req: NextRequest) {
 
     if (act) {
       if (act.action_id === "shift_edit") await slack("views.open", { trigger_id: p.trigger_id, view: editModal(s, today) });
-      else if (act.action_id === "shift_base" && s.status === "pending") await slack("views.open", { trigger_id: p.trigger_id, view: baseModal(s) });
-      else if (act.action_id === "shift_ok" && s.status === "pending") { await saveDays(sb, creatorId, ym, s.dates, today, true, user); after(() => redraw(sb, creatorId, ym)); }
+      else if (act.action_id === "shift_time") {
+        if (!s.days.some((d) => d.date >= today)) return tell("変更できる出勤日がありません。");
+        await slack("views.open", { trigger_id: p.trigger_id, view: timeModal(s, today) });
+      } else if (act.action_id === "shift_base" && s.status === "pending") await slack("views.open", { trigger_id: p.trigger_id, view: baseModal(s) });
+      else if (act.action_id === "shift_ok" && s.status === "pending" && s.baseWeekdays.length) { await saveDays(sb, creatorId, ym, s.days.map((d) => d.date), today, { confirm: user }); after(() => redraw(sb, creatorId, ym)); }
       else after(() => redraw(sb, creatorId, ym)); // 예전 화면의 버튼을 눌렀으면 최신 상태로 다시 그림
       return done();
     }
@@ -42,13 +51,20 @@ export async function POST(req: NextRequest) {
     if (p.view.callback_id === "shift_base") {
       const base = [...new Set(values.map(Number))].filter((n) => n >= 1 && n <= 7).sort();
       if (!base.length) return viewError("曜日を1つ以上選んでください。");
-      if (s.status !== "pending") return viewError("すでに確定済みです。「変更する」から日付を変更してください。");
-      const { error } = await sb.from("shift_settings").update({ base_weekdays: base }).eq("creator_id", creatorId);
+      if (s.status !== "pending") return viewError("すでに確定済みです。「日付を変更」「時間を変更」から変更してください。");
+      const t = pickedTime(p.view);
+      if ("error" in t) return viewError(t.error, "mode");
+      const { error } = await sb.from("shift_settings").update({ base_weekdays: base, base_start: t.time?.start ?? null, base_end: t.time?.end ?? null }).eq("creator_id", creatorId);
       if (error) throw new Error(error.message);
-      await saveDays(sb, creatorId, ym, propose(ym, base, today), today, false, null);
+      await saveDays(sb, creatorId, ym, propose(ym, base, today), today, { reset: true });
     } else if (p.view.callback_id === "shift_edit") {
       const valid = new Set(monthDates(ym));
-      await saveDays(sb, creatorId, ym, [...new Set(values)].filter((d) => valid.has(d)), today, true, user);
+      await saveDays(sb, creatorId, ym, [...new Set(values)].filter((d) => valid.has(d)), today, { confirm: user });
+    } else if (p.view.callback_id === "shift_time") {
+      const t = pickedTime(p.view), mine = new Set(s.days.map((d) => d.date)), dates = values.filter((d) => mine.has(d));
+      if ("error" in t) return viewError(t.error, "mode");
+      if (!dates.length) return viewError("日付を1つ以上選んでください。", "days");
+      await saveTime(sb, creatorId, dates, today, t.time);
     }
     after(() => redraw(sb, creatorId, ym));
     return done();

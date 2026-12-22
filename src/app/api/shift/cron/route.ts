@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getAdminClient } from "@/lib/supabase/admin";
 import { cronPlan, message, propose, todayJst } from "@/lib/shift/core";
-import { loadState, safeEqual, saveDays, slack } from "@/lib/shift/server";
+import { loadMembers, loadState, safeEqual, saveDays, slack, type Member } from "@/lib/shift/server";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -14,21 +14,19 @@ export async function GET(req: NextRequest) {
   if (!channel) return NextResponse.json({ error: "SHIFT_SLACK_CHANNEL 미설정" }, { status: 500 });
   const sb = getAdminClient(), ym = plan.ym;
 
-  const { data, error } = await sb.from("shift_settings").select("creator_id, base_weekdays, creators!inner(name, dormant, contract_state)").eq("active", true);
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const targets = ((data ?? []) as any[]).filter((t) => !t.creators.dormant && t.creators.contract_state !== "ended"); // 휴면·계약종료 제외
+  let targets: Member[];
+  try { targets = (await loadMembers(sb)).filter((m) => m.active); } catch (e) { return NextResponse.json({ error: (e as Error).message }, { status: 500 }); }
 
   let sent = 0, reminded = 0; const failed: string[] = [], waiting: string[] = [];
   for (const t of targets) {
-    const id = t.creator_id as string, name = t.creators.name as string;
+    const { id, name } = t;
     try {
       const ins = await sb.from("shift_requests").upsert({ creator_id: id, ym }, { onConflict: "creator_id,ym", ignoreDuplicates: true });
       if (ins.error) throw new Error(ins.error.message);
       let s = await loadState(sb, id, ym);
       if (!s) throw new Error("상태 조회 실패");
       if (!s.ts) { // 아직 못 보낸 사람만 (실패했으면 다음 날 다시 시도)
-        if (s.status === "pending") { await saveDays(sb, id, ym, propose(ym, t.base_weekdays ?? [], today), today, false, null); s = (await loadState(sb, id, ym)) ?? s; }
+        if (s.status === "pending") { await saveDays(sb, id, ym, propose(ym, t.baseWeekdays, today), today, { reset: true }); s = (await loadState(sb, id, ym)) ?? s; }
         const r = await slack("chat.postMessage", { channel, ...message(s) });
         if (!r.ok) throw new Error(r.error);
         const up = await sb.from("shift_requests").update({ slack_channel: r.channel, slack_ts: r.ts }).eq("creator_id", id).eq("ym", ym);

@@ -1,6 +1,8 @@
 // 출근봇 — 날짜 계산과 Slack 메시지 모양. 다른 파일을 import 하지 않음(테스트에서 바로 불러 쓰기 위해)
 
-export type ShiftState = { creatorId: string; slackUserId: string; ym: string; status: "pending" | "confirmed"; baseWeekdays: number[]; dates: string[] };
+export type Time = { start: string; end: string } | null; // null = 時間未定
+export type Day = { date: string; time: Time };
+export type ShiftState = { creatorId: string; slackUserId: string; ym: string; status: "pending" | "confirmed"; baseWeekdays: number[]; baseTime: Time; days: Day[] };
 
 // 2027년 일본 공휴일(대체휴일 포함). 제안에서만 빼고, 본인이 직접 고르는 건 막지 않음.
 // 매년 12월에 내각부 「国民の祝日」 발표를 보고 다음 해 분을 추가할 것.
@@ -34,42 +36,79 @@ export function parseKey(v: string | undefined): { creatorId: string; ym: string
   const [creatorId, ym] = String(v ?? "").split("|");
   return /^[0-9a-f-]{36}$/i.test(creatorId) && /^\d{4}-\d{2}$/.test(ym ?? "") ? { creatorId, ym } : null;
 }
+export const timeLabel = (t: Time) => (t ? `${t.start}〜${t.end}` : "時間未定");
+// DB의 "10:00:00" 두 칸 → Time
+export const toTime = (a: string | null | undefined, b: string | null | undefined): Time => (a && b ? { start: a.slice(0, 5), end: b.slice(0, 5) } : null);
 
 export function message(s: ShiftState): { text: string; blocks: unknown[] } {
-  const k = keyOf(s), who = `<@${s.slackUserId}>`, list = s.dates.length ? s.dates.map(label).join("、") : "出勤なし";
+  const k = keyOf(s), who = `<@${s.slackUserId}>`, base = timeLabel(s.baseTime);
+  // 기본 시간과 다른 날·미정인 날만 시간을 붙여 짧게 보여줌
+  const list = s.days.length ? s.days.map((d) => label(d.date) + (d.time && timeLabel(d.time) === base ? "" : `【${timeLabel(d.time)}】`)).join("、") : "出勤なし";
+  const baseLine = s.baseTime && s.days.length ? `\n基本 ${base}` : "";
+  const timeBtn = s.days.length ? [btn("shift_time", "時間を変更", k)] : [];
   let body: string, buttons: unknown[];
   if (s.status === "confirmed") {
-    body = `✅ ${who} ${month(s.ym)}の出勤予定（確定・${s.dates.length}日）\n${list}`;
-    buttons = [btn("shift_edit", "変更する", k)];
-  } else if (!s.baseWeekdays.length && !s.dates.length) {
-    body = `${who} ${month(s.ym)}の出勤予定を登録します。\nまず、普段出勤する曜日を選んでください（次の月からは自動で提案します）。`;
-    buttons = [btn("shift_base", "曜日を選ぶ", k, true), btn("shift_edit", "日付で選ぶ", k)];
+    body = `✅ ${who} ${month(s.ym)}の出勤予定（確定・${s.days.length}日）${baseLine}\n${list}`;
+    buttons = [btn("shift_edit", "日付を変更", k), ...timeBtn];
+  } else if (!s.baseWeekdays.length) {
+    body = `${who} ${month(s.ym)}の出勤予定を登録します。\nまず、普段の出勤曜日と時間を選んでください（次の月からは自動で提案します）。`;
+    buttons = [btn("shift_base", "曜日・時間を選ぶ", k, true)];
   } else {
-    body = `${who} ${month(s.ym)}の出勤予定です（${s.dates.length}日）\n${list}\n25日までに確認をお願いします。`;
-    buttons = [btn("shift_ok", "このままでOK", k, true), btn("shift_edit", "変更する", k), btn("shift_base", "曜日から選び直す", k)];
+    body = `${who} ${month(s.ym)}の出勤予定です（${s.days.length}日・未確定）${baseLine}\n${list}\n違う日があれば変更して、最後に「このままでOK」を押してください（25日まで）。`;
+    buttons = [btn("shift_ok", "このままでOK", k, true), btn("shift_edit", "日付を変更", k), ...timeBtn, btn("shift_base", "曜日・時間を選び直す", k)];
   }
   return { text: body, blocks: [{ type: "section", text: { type: "mrkdwn", text: body } }, { type: "actions", elements: buttons }] };
 }
 
-const opt = (value: string, text: string) => ({ value, text: { type: "plain_text", text } });
-const checks = (id: string, title: string, options: ReturnType<typeof opt>[], on: Set<string>) => {
+const plain = (text: string) => ({ type: "plain_text", text });
+const opt = (value: string, text: string) => ({ value, text: plain(text) });
+const checkboxes = (options: ReturnType<typeof opt>[], on: Set<string>) => {
   const initial = options.filter((o) => on.has(o.value)); // 빈 배열을 보내면 Slack이 거절하므로 없으면 뺌
-  return { type: "input", block_id: id, optional: true, label: { type: "plain_text", text: title }, element: { type: "checkboxes", action_id: "v", options, ...(initial.length ? { initial_options: initial } : {}) } };
+  return { type: "checkboxes", action_id: "v", options, ...(initial.length ? { initial_options: initial } : {}) };
 };
+const input = (block_id: string, title: string, element: unknown) => ({ type: "input", block_id, label: plain(title), element }); // optional 을 안 쓰면 필수 ("任意" 표시 없음)
 const modal = (callback: string, s: ShiftState, title: string, blocks: unknown[]) => ({
-  type: "modal", callback_id: callback, private_metadata: keyOf(s), title: { type: "plain_text", text: title },
-  submit: { type: "plain_text", text: "決定" }, close: { type: "plain_text", text: "キャンセル" }, blocks,
+  type: "modal", callback_id: callback, private_metadata: keyOf(s), title: plain(title), submit: plain("決定"), close: plain("キャンセル"), blocks,
 });
-export const editModal = (s: ShiftState, today: string) => modal("shift_edit", s, `${month(s.ym)}の出勤日`,
-  weeks(s.ym, today).map((w, i) => checks(`w${i}`, `${label(w[0])}〜${label(w[w.length - 1])}`, w.map((d) => opt(d, label(d) + (HOLIDAYS.has(d) ? " 祝" : ""))), new Set(s.dates))));
-export const baseModal = (s: ShiftState) => modal("shift_base", s, "基本の出勤曜日",
-  [checks("base", "普段出勤する曜日", WD.map((w, i) => opt(String(i + 1), `${w}曜日`)), new Set(s.baseWeekdays.map(String)))]);
+const FIXED = "fixed", TBD = "tbd";
+// 시간 고르기: 「時間を指定 / 時間未定」 + 시작·종료
+function timeBlocks(title: string, tbdLabel: string, t: Time, tbd: boolean) {
+  const options = [opt(FIXED, "下の時間で登録"), opt(TBD, tbdLabel)];
+  const picker = (id: string, name: string, v: string) => ({ type: "section", block_id: id, text: { type: "mrkdwn", text: name }, accessory: { type: "timepicker", action_id: "v", initial_time: v } });
+  return [input("mode", title, { type: "radio_buttons", action_id: "v", options, initial_option: options[tbd ? 1 : 0] }), picker("start", "開始", t?.start ?? "10:00"), picker("end", "終了", t?.end ?? "19:00")];
+}
 
-// 모달에서 체크된 값 모으기
+export const editModal = (s: ShiftState, today: string) => {
+  const on = new Set(s.days.map((d) => d.date));
+  return modal("shift_edit", s, `${month(s.ym)}の出勤日`, weeks(s.ym, today).flatMap((w, i) => [
+    { type: "section", text: { type: "mrkdwn", text: `*${label(w[0])}〜${label(w[w.length - 1])}*` } },
+    { type: "actions", block_id: `w${i}`, elements: [checkboxes(w.map((d) => opt(d, label(d) + (HOLIDAYS.has(d) ? " 祝" : ""))), on)] },
+  ]));
+};
+export const baseModal = (s: ShiftState) => modal("shift_base", s, "基本の曜日と時間", [
+  input("base", "普段出勤する曜日", checkboxes(WD.map((w, i) => opt(String(i + 1), `${w}曜日`)), new Set(s.baseWeekdays.map(String)))),
+  ...timeBlocks("普段の時間", "日によって違う（時間未定で登録）", s.baseTime, s.baseWeekdays.length > 0 && !s.baseTime),
+]);
+export const timeModal = (s: ShiftState, today: string) => modal("shift_time", s, `${month(s.ym)}の出勤時間`, [
+  input("days", "時間を変える日（複数選択できます）", { type: "multi_static_select", action_id: "v", placeholder: plain("日付を選ぶ"), options: s.days.filter((d) => d.date >= today).map((d) => opt(d.date, `${label(d.date)}　${timeLabel(d.time)}`)) }),
+  ...timeBlocks("時間", "時間未定", s.baseTime, false),
+]);
+
+// 모달에서 체크·선택된 값 모으기
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export function picked(view: any): string[] {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   return Object.values(view?.state?.values ?? {}).flatMap((b: any) => (b?.v?.selected_options ?? []).map((o: any) => String(o.value)));
+}
+// 모달의 시간 → Time. 잘못된 입력이면 안내 문구를 돌려줌
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export function pickedTime(view: any): { time: Time } | { error: string } {
+  const v = view?.state?.values ?? {};
+  if (v.mode?.v?.selected_option?.value === TBD) return { time: null };
+  const start = String(v.start?.v?.selected_time ?? ""), end = String(v.end?.v?.selected_time ?? ""), ok = /^([01]\d|2[0-3]):[0-5]\d$/;
+  if (!ok.test(start) || !ok.test(end)) return { error: "開始と終了の時間を選んでください。" };
+  if (start >= end) return { error: "終了は開始より後の時間にしてください。" };
+  return { time: { start, end } };
 }
 
 // 오늘 크론이 할 일. 20일을 놓쳐도 다음 날 이어서 보냄
