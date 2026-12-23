@@ -58,16 +58,15 @@ export function splitCreators<X extends CreatorLike>(list: X[], ym?: string | nu
 }
 
 // ── 새 배정·카드를 만들면 안 되는 CC (지난달 복사·제작 일정 생성·일정 등록) ──
-// 대상 월(ym)에 계약이 없거나(종료한 달 이후, 또는 종료 예정일 이후) 지금 휴면이면 만들지 않는다.
-export function noNewWorkReason(c: CreatorLike, ym: string): "계약종료" | "계약종료 예정" | "휴면" | null {
+// 대상 월(ym)이 종료한 달 이후이거나 지금 휴면이면 만들지 않는다.
+// 계약 만료일(contractEnd)로는 판단하지 않음: 갱신 전에는 모든 CC의 만료일이 지난 것으로 보여 전원이 막힌다.
+// 종료 「예정」은 종료일 03:10에 contractState가 ended로 바뀐 뒤부터 빠진다.
+export function noNewWorkReason(c: CreatorLike, ym: string): "계약종료" | "휴면" | null {
   if (isContractEnded(c)) return inContractMonth(c, ym) ? null : "계약종료";
-  if (c.dormant) return "휴면";
-  const e = c.contractEnd ?? "";
-  if (/^\d{4}-\d{2}/.test(e) && ym > e.slice(0, 7)) return "계약종료 예정";
-  return null;
+  return c.dormant ? "휴면" : null;
 }
 // 카드 생성(제작 일정 생성·일정 등록) — 지금 종료·휴면인 CC는 과거 달이라도 만들지 않는다.
-export function noNewCardReason(c: CreatorLike, ym: string): "계약종료" | "계약종료 예정" | "휴면" | null {
+export function noNewCardReason(c: CreatorLike, ym: string): "계약종료" | "휴면" | null {
   if (isContractEnded(c)) return "계약종료";
   return noNewWorkReason(c, ym);
 }
