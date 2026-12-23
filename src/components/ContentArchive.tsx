@@ -5,15 +5,18 @@ import { Avatar } from "./Avatar";
 import { fmt, kfmt, engRate, monthOf, canonicalIgUrl } from "@/lib/format";
 import { BRAND_COLOR } from "@/lib/data/seed";
 import { T } from "@/lib/i18n";
+import { HiddenToggle } from "./HiddenToggle";
 
 const bcolor = (b?: string | null) => (b && BRAND_COLOR[b]) || "#3B7DD8";
 const grad = (c: string) => `linear-gradient(150deg, ${c}, ${c}22)`;
 
-export function ContentArchive({ contents, showCreator = true, showBrand = true, hint, tagBrands, onTag, compact, limit, onMore, strategicBrands }: {
+export function ContentArchive({ contents, showCreator = true, showBrand = true, hint, tagBrands, onTag, compact, limit, onMore, strategicBrands, hiddenCreators }: {
   contents: Content[]; showCreator?: boolean; showBrand?: boolean; hint?: string;
   tagBrands?: string[]; onTag?: (c: Content, brandName: string | null) => Promise<void>;
   compact?: boolean; limit?: number; onMore?: () => void; // compact: 필터 숨김 + N개 미리보기 + 더보기
   strategicBrands?: string[]; // 주어지면 브랜드 필터를 전략 브랜드로만 제한(외부 PR 의뢰사 제외) — REQ-021
+  // 주어지면 크리에이터 선택 목록에서만 이 CC들(이름 → 「종료」/「휴면」)을 숨김. 콘텐츠 자체는 숨기지 않음 (요청서 ⑥)
+  hiddenCreators?: Map<string, string>;
 }) {
   const [, setTick] = useState(0);
   const [creator, setCreator] = useState("");
@@ -25,8 +28,12 @@ export function ContentArchive({ contents, showCreator = true, showBrand = true,
   const [q, setQ] = useState("");
   const [open, setOpen] = useState<Content | null>(null);
   const [visN, setVisN] = useState(60); // 전체 모드 페이지네이션
+  const [showHidden, setShowHidden] = useState(false); // 크리에이터 선택: 종료·휴면 포함
 
-  const creators = useMemo(() => [...new Set(contents.map((c) => c.creatorName))], [contents]);
+  const allCreators = useMemo(() => [...new Set(contents.map((c) => c.creatorName))], [contents]);
+  const hiddenN = hiddenCreators ? allCreators.filter((n) => hiddenCreators.has(n)).length : 0;
+  // 숨김 대상이어도 지금 고른 CC는 「(종료)」를 붙여 남김
+  const creators = showHidden || !hiddenCreators ? allCreators : allCreators.filter((n) => !hiddenCreators.has(n) || n === creator);
   const brands = useMemo(() => {
     const present = [...new Set(contents.map((c) => c.brandName).filter(Boolean))] as string[];
     // strategicBrands가 주어지면 전략 브랜드만(외부 PR 의뢰사 제외)
@@ -52,7 +59,8 @@ export function ContentArchive({ contents, showCreator = true, showBrand = true,
   return (
     <>
       {!compact && <div className="filterbar">
-        {showCreator && <select value={creator} onChange={(e) => setCreator(e.target.value)}><option value="">{T("모든 크리에이터")}</option>{creators.map((c) => <option key={c} value={c}>{c}</option>)}</select>}
+        {showCreator && <select value={creator} onChange={(e) => setCreator(e.target.value)}><option value="">{T("모든 크리에이터")}</option>{creators.map((c) => <option key={c} value={c}>{c}{hiddenCreators?.has(c) ? ` (${T(hiddenCreators.get(c)!)})` : ""}</option>)}</select>}
+        {showCreator && <HiddenToggle n={hiddenN} on={showHidden} onChange={setShowHidden} />}
         {showBrand && <select value={brand} onChange={(e) => setBrand(e.target.value)}><option value="">{T("모든 브랜드")}</option>{brands.map((b) => <option key={b} value={b}>{b}</option>)}</select>}
         <select value={kind} onChange={(e) => setKind(e.target.value)}><option value="">{T("모든 유형")}</option><option value="pr">{T("전략 브랜드")}</option><option value="own">{T("개인")}</option><option value="deal">{T("외부 PR")}</option></select>
         <select value={period} onChange={(e) => setPeriod(e.target.value)}><option value="">{T("전체 기간")}</option>{months.map((m) => <option key={m} value={m}>{+m.slice(5)}{T("월")}</option>)}</select>

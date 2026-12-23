@@ -183,7 +183,7 @@ export function ScorecardView({ d }: { d: Bundle }) {
         <div className="sc-asof">{T("데이터 기준")}: <b>{asOfText(data.asOf)}</b>{!live && <span className="chip" style={{ marginLeft: 8 }}>{T("예시 데이터")}</span>}</div>
         <div className="sc-period">{T("기간")}: {T("각 CC 계약 체결일")} ~
           <select value={to} onChange={(e) => setTo(e.target.value)} aria-label={T("기간 마지막 달")}>{PERIODS.map((m) => <option key={m} value={m}>{m.slice(0, 4)}. {+m.slice(5)}{T("월")}</option>)}</select>
-          <label className="sc-chk"><input type="checkbox" checked={showDormant} onChange={(e) => setShowDormant(e.target.checked)} /> {T("휴면·비활성 CC도 보기")}</label>
+          <label className="sc-chk"><input type="checkbox" checked={showDormant} onChange={(e) => setShowDormant(e.target.checked)} /> {T("종료·휴면 포함")}</label>
         </div>
       </div>
       {!data.dbReady && <div className="sc-warn">{T("DB 준비 필요: supabase/cc_scorecard_v1.sql 실행 전이라 E축·게이트를 저장할 수 없어요.")}</div>}
