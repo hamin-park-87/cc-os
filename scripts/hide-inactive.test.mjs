@@ -9,7 +9,7 @@ const seina = cc("seina", { contractState: "ended", contractEndedOn: "2026-10-31
 const nanako = cc("nanako", { contractState: "ended", contractEndedOn: "2026-10-31", dormant: true });
 const rua = cc("rua", { contractState: "ended", contractEndedOn: "2026-11-30", dormant: true });
 const ryuoongEnded = cc("ryuoong", { contractState: "ended", contractEndedOn: "2026-12-31" });
-const ryuoongPlanned = cc("ryuoong", { contractEnd: "2026-12-31" }); // 12/31 종료 「예정」 (아직 계약중)
+const expiring = cc("merumi", { contractEnd: "2026-12-31" }); // 만료일 12/31, 아직 갱신 전 (계약중)
 const momo2 = cc("momo2", { dormant: true }); // 휴면만 (계약 유지)
 const hina = cc("hina");
 const all = [hina, seina, nanako, rua, momo2];
@@ -42,15 +42,18 @@ test("선택·저장된 값은 숨김 대상이어도 보이는 쪽에 남음", 
 
 test("지난달 복사: 대상 월에 계약이 없거나 휴면인 CC는 복사하지 않음", () => {
   const dec = [{ creatorId: "hina", quota: 2 }, ...Array.from({ length: 5 }, () => ({ creatorId: "ryuoong", quota: 1 })), { creatorId: "momo2", quota: 1 }];
-  for (const r of [ryuoongEnded, ryuoongPlanned]) {
-    const p = planCopyLastMonth(dec, [hina, r, momo2], "2027-01");
-    assert.deepEqual(p.copy.map((a) => a.creatorId), ["hina"]);
-    assert.deepEqual(p.excluded.map((e) => [e.name, e.count]), [["ryuoong", 5], ["momo2", 1]]);
-  }
+  const p = planCopyLastMonth(dec, [hina, ryuoongEnded, momo2], "2027-01");
+  assert.deepEqual(p.copy.map((a) => a.creatorId), ["hina"]);
+  assert.deepEqual(p.excluded.map((e) => [e.name, e.count]), [["ryuoong", 5], ["momo2", 1]]);
   assert.equal(noNewWorkReason(ryuoongEnded, "2027-01"), "계약종료");
-  assert.equal(noNewWorkReason(ryuoongPlanned, "2027-01"), "계약종료 예정");
   // 12월로 복사하는 경우에는 ryuoong도 대상
-  assert.equal(planCopyLastMonth([{ creatorId: "ryuoong", quota: 1 }], [ryuoongPlanned], "2026-12").copy.length, 1);
+  assert.equal(planCopyLastMonth([{ creatorId: "ryuoong", quota: 1 }], [ryuoongEnded], "2026-12").copy.length, 1);
+});
+
+test("만료일이 지났어도 계약중이면 복사·카드 생성·배정을 막지 않음 (갱신 전 전원 차단 방지)", () => {
+  assert.equal(noNewWorkReason(expiring, "2027-01"), null);
+  assert.equal(planCopyLastMonth([{ creatorId: "merumi", quota: 2 }], [expiring], "2027-01").copy.length, 1);
+  assert.equal(canCreateCard([expiring], "merumi", "2027-01"), true);
 });
 
 test("카드 생성: 지금 종료·휴면인 CC는 과거 달 배정이 남아 있어도 만들지 않음", () => {
