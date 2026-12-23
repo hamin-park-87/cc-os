@@ -10,11 +10,14 @@ import { Modal, Field, inp } from "./Modal";
 import { IgLinkHandler } from "./IgConnect";
 import { changePassword } from "@/lib/auth/supabaseAuth";
 import { ContractRegistry } from "./ContractRegistry";
+import { splitBrands } from "./BrandSelect";
+import { splitCreators, hideReason } from "@/lib/creatorState";
 import { getContractSummary } from "@/lib/contractRegistry/client";
 import type { ContractAlert } from "@/lib/contractRegistry/types";
 
 type NavItem = [string, string];               // [key, 중분류 라벨]
 type NavGroup = { group: string; items: NavItem[] }; // group="" 이면 대분류 헤더 없이 단독 노출
+const VA_TOGGLE = "__toggle_hidden__"; // 어드민 전환: 「종료·휴면도 표시」 펼침 항목
 const NAV: Record<string, NavGroup[]> = {
   // 운영진 메뉴: 하는 일 순서로 묶음 (화면 내용은 그대로). PR 안건·ah!channel PR 안건·PR 인박스는 「PR 안건」 화면 안의 탭.
   admin: [
@@ -92,11 +95,11 @@ const BOT_NAV: Record<string, { key: string; label: string; icon: string }[]> = 
 };
 // 표가 있는 관리자 화면의 PC 폭 (휴대폰은 그대로)
 // - 제작 일정: 폭 제한 없음 (content-wide)
-// - PR 안건·ah!channel PR 안건·의뢰사 관리·브랜드 관리: 최대 1440px 가운데 정렬, 표는 내용 폭만큼 (content-mid)
+// - PR 안건·ah!channel PR 안건·의뢰사 관리·브랜드 관리·연동 상태: 최대 1440px 가운데 정렬, 표는 내용 폭만큼 (content-mid)
 // - 브랜드 청구 현황: 기본 1180px 유지
 // 위 화면 모두 표 머리글 13px·진하게 (content-tables)
 const WIDE_PANES = new Set(["a-schedule", "a-score"]);
-const MID_PANES = new Set(["a-clients", "a-deals", "a-deals-ah", "a-brands"]);
+const MID_PANES = new Set(["a-clients", "a-deals", "a-deals-ah", "a-brands", "a-conn"]);
 const TABLE_PANES = new Set(["a-schedule", "a-clients", "a-deals", "a-deals-ah", "a-brands", "a-billing"]);
 const contentClass = (pane: string) => ["content", WIDE_PANES.has(pane) && "content-wide", MID_PANES.has(pane) && "content-mid", TABLE_PANES.has(pane) && "content-tables"].filter(Boolean).join(" ");
 
@@ -141,6 +144,7 @@ export function AppShell({ session, onLogout, contractsPage }: { session: Sessio
   const [pwOpen, setPwOpen] = useState(false);
   // 관리자 전용: 다른 브랜드/크리에이터 어드민으로 들어가 보기 (View as)
   const [viewAs, setViewAs] = useState<{ role: "brand" | "creator"; scope: string } | null>(null);
+  const [vaShowAll, setVaShowAll] = useState(false); // 어드민 전환: 종료·휴면도 표시 (기본 숨김)
   // 여러 브랜드를 보는 브랜드 계정: 「全ブランド」(기본) ↔ 브랜드 1개 전환
   const myBrands = session.role === "brand" ? (session.scopes ?? [session.scope]) : [];
   const multiBrand = myBrands.length >= 2;
@@ -238,12 +242,20 @@ export function AppShell({ session, onLogout, contractsPage }: { session: Sessio
   const thisYear = new Date().getFullYear();
   const shortMonth = (m: string) => (+m.slice(0, 4) === thisYear ? "" : `${m.slice(0, 4)}. `) + `${+m.slice(5)}${t("월", lang)}`;
   // 관리자 전용 '어드민 전환' 선택 — PC 헤더와 모바일 ☰ 메뉴에서 같이 씀
+  // 이번 달 기준으로 계약이 끝난 브랜드와 종료·휴면 CC는 숨기고, 맨 아래 「종료·휴면도 표시」로 펼침 (BrandSelect와 같은 방식)
+  const nowYm = new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 7);
+  const vaBrands = d ? splitBrands(d.brands, nowYm) : { active: [], ended: [] };
+  const vaCreators = d ? splitCreators(d.creators) : { shown: [], hidden: [] };
+  const vaHiddenN = vaBrands.ended.length + vaCreators.hidden.length;
   const viewAsSelect = (className: string) => session.role === "admin" && !viewAs && d ? (
-    <select className={className} value="" onChange={(e) => { const v = e.target.value; if (!v) return; const i = v.indexOf(":"); enterViewAs({ role: v.slice(0, i) as "brand" | "creator", scope: v.slice(i + 1) }); }}
+    <select className={className} value="" onChange={(e) => { const v = e.target.value; if (!v) return; if (v === VA_TOGGLE) { setVaShowAll((x) => !x); return; } const i = v.indexOf(":"); enterViewAs({ role: v.slice(0, i) as "brand" | "creator", scope: v.slice(i + 1) }); }}
       style={{ fontFamily: "var(--body)", fontSize: 12.5, fontWeight: 600, padding: "0 10px", height: 34, borderRadius: 9, border: "1px solid var(--border-strong)", background: "var(--surface)", color: "var(--ink)", maxWidth: 180 }} title={t("다른 어드민으로 보기", lang)}>
       <option value="">🔀 {t("어드민 전환", lang)}</option>
-      <optgroup label={t("브랜드", lang)}>{[...d.brands].sort(byCode).map((b) => <option key={b.id} value={"brand:" + b.name}>{b.code ? b.code + " · " : ""}{b.name}</option>)}</optgroup>
-      <optgroup label={t("크리에이터", lang)}>{[...d.creators].sort(byCode).map((c) => <option key={c.id} value={"creator:" + c.name}>{c.code ? c.code + " · " : ""}{c.name}</option>)}</optgroup>
+      <optgroup label={t("브랜드", lang)}>{[...vaBrands.active].sort(byCode).map((b) => <option key={b.id} value={"brand:" + b.name}>{b.code ? b.code + " · " : ""}{b.name}</option>)}</optgroup>
+      <optgroup label={t("크리에이터", lang)}>{[...vaCreators.shown].sort(byCode).map((c) => <option key={c.id} value={"creator:" + c.name}>{c.code ? c.code + " · " : ""}{c.name}</option>)}</optgroup>
+      {vaShowAll && vaBrands.ended.length > 0 && <optgroup label={t("종료된 브랜드", lang)}>{[...vaBrands.ended].sort(byCode).map((b) => <option key={b.id} value={"brand:" + b.name}>{b.code ? b.code + " · " : ""}{b.name}</option>)}</optgroup>}
+      {vaShowAll && vaCreators.hidden.length > 0 && <optgroup label={t("종료·휴면 크리에이터", lang)}>{[...vaCreators.hidden].sort(byCode).map((c) => <option key={c.id} value={"creator:" + c.name}>{c.code ? c.code + " · " : ""}{c.name} ({t(hideReason(c) ?? "", lang)})</option>)}</optgroup>}
+      {vaHiddenN > 0 && <option value={VA_TOGGLE}>{vaShowAll ? "☑" : "☐"} {t("종료·휴면도 표시", lang)}{vaShowAll ? "" : ` (${vaHiddenN})`}</option>}
     </select>
   ) : null;
 

@@ -24,7 +24,8 @@ import { OrientCard, orientText } from "./OrientCard";
 import { CreatorContractCard, BrandContractCard, ContractStatePill } from "./ContractCard";
 import type { ContractAlert } from "@/lib/contractRegistry/types";
 import { CreatorStateBadge } from "./CreatorStateBadge";
-import { creatorStateKey, isContractEnded, inContractMonth } from "@/lib/creatorState";
+import { creatorStateKey, isContractEnded, inContractMonth, isHiddenCreator, hideReason, splitCreators, planCopyLastMonth, canCreateCard, cardShortfall, noNewWorkReason } from "@/lib/creatorState";
+import { HiddenToggle, hiddenSuffix } from "./HiddenToggle";
 import { BrandSelect, splitBrands } from "./BrandSelect";
 import { brandActiveIn } from "@/lib/contracts";
 
@@ -172,7 +173,7 @@ export function AdminView({ pane, d, month, email, onNav, contractAlerts }: { pa
   // ah!channel 등 미디어 엔티티는 크리에이터 로스터·인사이트·급여·비용·배정·계정에서 제외(연동 관리에는 노출)
   const dNM: Bundle = { ...d, creators: d.creators.filter((c) => c.category !== "media") };
   if (pane === "a-matrix") {
-    const active = dNM.creators.filter((c) => c.status === "active").length;
+    const active = dNM.creators.filter((c) => creatorStateKey(c) === "active").length; // 계약중만 (종료·휴면·준비·보류 제외)
     const issues = d.creators.filter((c) => c.ig?.status === "expired" || c.ig?.status === "revoked").length;
     const asg = d.assignments.filter((a) => a.yearMonth === month);
     const totQ = asg.reduce((s, a) => s + a.quota, 0);
@@ -236,7 +237,7 @@ export function AdminView({ pane, d, month, email, onNav, contractAlerts }: { pa
   if (pane === "a-feedback") return <FeedbackView d={d} month={month} />;
   if (pane === "a-score") return <ScorecardView d={d} />;
   if (pane === "a-accounts") return <AccountsTable creators={dNM.creators} brands={d.brands} email={email} />;
-  if (pane === "a-archive") return <ContentArchive contents={d.contents} strategicBrands={d.brands.map((b) => b.name)} tagBrands={d.brands.length ? d.brands.map((b) => b.name) : ALL_BRANDS} onTag={(c, bn) => tagContentBrand(c.id, bn, d.brands)} />;
+  if (pane === "a-archive") return <ContentArchive contents={d.contents} hiddenCreators={new Map(d.creators.flatMap((c) => { const r = hideReason(c); return r ? [[c.name, r] as [string, string]] : []; }))} strategicBrands={d.brands.map((b) => b.name)} tagBrands={d.brands.length ? d.brands.map((b) => b.name) : ALL_BRANDS} onTag={(c, bn) => tagContentBrand(c.id, bn, d.brands)} />;
   if (pane === "a-conn") return <ConnTable creators={d.creators} />;
   if (pane === "a-risk") return <RiskList d={d} />;
   return <Placeholder name={pane} />;
@@ -411,8 +412,8 @@ function RosterTable({ creators, full, contents }: { creators: Creator[]; full?:
         <option value="name">{T("이름순")}</option>
         <option value="status">{T("상태순")}</option>
       </select>
-      <button className={`chip ${showDormant ? "p-acc" : ""}`} style={{ cursor: "pointer", border: 0 }} aria-pressed={showDormant} onClick={() => setShowDormant((v) => !v)}>{T("휴면 포함")}{nDormant ? ` (${nDormant})` : ""}</button>
-      <button className={`chip ${showEnded ? "p-acc" : ""}`} style={{ cursor: "pointer", border: 0 }} aria-pressed={showEnded} onClick={() => setShowEnded((v) => !v)}>{T("종료 포함")}{nEnded ? ` (${nEnded})` : ""}</button>
+      <button className={`chip ${showDormant ? "p-acc" : ""}`} style={{ cursor: "pointer", border: 0 }} aria-pressed={showDormant} onClick={() => setShowDormant((v) => !v)}>{showDormant ? "☑" : "☐"} {T("휴면 포함")}{nDormant ? ` (${nDormant})` : ""}</button>
+      <button className={`chip ${showEnded ? "p-acc" : ""}`} style={{ cursor: "pointer", border: 0 }} aria-pressed={showEnded} onClick={() => setShowEnded((v) => !v)}>{showEnded ? "☑" : "☐"} {T("종료 포함")}{nEnded ? ` (${nEnded})` : ""}</button>
       <span className="count">{list.length}{T("명")}</span>
     </div>}
     <div className="tablewrap"><table><thead><tr>
@@ -1062,7 +1063,11 @@ function ConnTable({ creators }: { creators: Creator[] }) {
   const [backfill, setBackfill] = useState<string>(""); // 진행 표시 (예: "3/40")
   const [copiedId, setCopiedId] = useState("");
   const discTargets = new Set(disc?.targets ?? []);
-  const base = creators.filter((c) => c.status === "active" || c.ig || discTargets.has(c.id) || igd?.pending.has(c.id));
+  const allBase = creators.filter((c) => c.status === "active" || c.ig || discTargets.has(c.id) || igd?.pending.has(c.id));
+  // 종료·휴면 CC는 기본 숨김 (월이 없는 화면). 위 요약 숫자와 「○명」도 보이는 CC 기준
+  const [showHidden, setShowHidden] = useState(false);
+  const hiddenN = allBase.filter((c) => isHiddenCreator(c)).length;
+  const base = showHidden ? allBase : allBase.filter((c) => !isHiddenCreator(c));
   const discFailed = (c: Creator) => disc?.byCreator.get(c.id)?.ok === false;
   // 상태 구분: 곧 만료(expiring)는 요약에서 '끊김' 쪽에 포함(조치 필요)
   const bucketOf = (c: Creator): IgBucket => { const b = igBucket(c.ig?.status); return b === "expiring" ? "disconnected" : b; };
@@ -1216,10 +1221,11 @@ function ConnTable({ creators }: { creators: Creator[] }) {
         <option value="mismatch">{T("계정명 불일치")}</option>
         <option value="disc_fail">{T("공개 데이터 조회 실패")}</option>
       </select>
+      <HiddenToggle n={hiddenN} on={showHidden} onChange={setShowHidden} />
       <span className="count">{list.length}{T("명")}</span>
     </div>
     <div className="tablewrap"><table><thead><tr>
-      <th>{T("번호")}</th><th>{T("크리에이터")}</th><th>{T("IG 핸들")}</th><th>{T("상태")}</th><th>{T("만료일")}</th><th>{T("마지막 수집")}</th><th>{T("마지막 오류")}</th><th>{T("마지막 연결 시도")}</th><th>{T("공개 데이터 수집")}</th><th></th>
+      <th>CC</th><th>{T("상태")}</th><th>{T("연결 수집")}</th><th>{T("공개 데이터 수집")}</th><th>{T("마지막 연결 시도")}</th><th>{T("마지막 오류")}</th><th></th>
     </tr></thead><tbody>
       {list.map((c) => {
         const s = c.ig?.status;
@@ -1234,32 +1240,27 @@ function ConnTable({ creators }: { creators: Creator[] }) {
         const synced = localDT(c.ig?.lastSyncedAt);
         const err = s === "active" ? null : igErrText(det?.last_error);
         const needLink = bucketOf(c) !== "connected";
-        return (<tr key={c.id}><td className="num" style={{ color: "var(--faint)", fontWeight: 600 }}>{c.code ?? "—"}</td><td><b>{c.name}</b></td>
-          <td className="num" style={{ color: "var(--muted)" }}>{c.handle}{det?.ig_username && normH(det.ig_username) !== normH(c.handle) && <div style={{ fontSize: 11, color: "var(--warning)" }}>{T("연결 계정")} @{det.ig_username}</div>}</td>
-          <td><div style={{ display: "grid", gap: 4, justifyItems: "start" }}>
+        const fillOn = bucketOf(c) === "connected" && igd?.collectReady;
+        const sub = { fontSize: 11.5, color: "var(--faint)" } as const;
+        return (<tr key={c.id} style={isHiddenCreator(c) ? { opacity: 0.6 } : undefined}>
+          {/* CC: 번호 + 이름, 아래에 IG 핸들 */}
+          <td style={{ whiteSpace: "nowrap" }}>
+            <div><span className="num" style={{ color: "var(--faint)", fontWeight: 600, marginRight: 6 }}>{c.code ?? "—"}</span><b>{c.name}</b>{isHiddenCreator(c) && <span style={{ marginLeft: 6 }}><CreatorStateBadge c={c} small /></span>}</div>
+            <div className="num" style={{ ...sub, color: "var(--muted)" }}>{c.handle}</div>
+            {det?.ig_username && normH(det.ig_username) !== normH(c.handle) && <div style={{ fontSize: 11, color: "var(--warning)" }}>{T("연결 계정")} @{det.ig_username}</div>}
+          </td>
+          {/* 상태: 상태 표시, 아래에 만료일. 계정명 불일치도 여기 */}
+          <td style={{ fontSize: 12 }}><div style={{ display: "grid", gap: 4, justifyItems: "start" }}>
             <span className={`pill ${cls}`}><span className="d" />{lab}</span>
-            {pend && <span className="pill p-warn" style={{ whiteSpace: "normal" }}><span className="d" />{T("계정명 불일치")}: {T("등록")} {pend.registered_handle || "—"} / {T("연결 시도")} @{pend.ig_username}</span>}
+            {c.ig?.expiresAt && <span className="num" style={sub}>{T("만료일")} {String(c.ig.expiresAt).slice(0, 10)}</span>}
+            {pend && <span className="pill p-warn" style={{ whiteSpace: "normal", maxWidth: 220 }}><span className="d" />{T("계정명 불일치")}: {T("등록")} {pend.registered_handle || "—"} / {T("연결 시도")} @{pend.ig_username}</span>}
           </div></td>
-          <td className="num" style={{ color: "var(--muted)" }}>{c.ig?.expiresAt ? String(c.ig.expiresAt).slice(0, 10) : "—"}</td>
-          <td className="num" style={{ color: synced ? "var(--accent-ink)" : "var(--faint)" }}>{synced ? `✓ ${synced}` : "—"}</td>
-          <td style={{ fontSize: 12, maxWidth: 260, whiteSpace: "normal" }}><div style={{ display: "grid", gap: 3 }}>
-            {err
-              ? <span title={err.detail} style={{ color: "var(--muted)" }}>{err.text}{det?.last_error_at ? <span style={{ color: "var(--faint)" }}> · {localDT(det.last_error_at)}</span> : null}</span>
-              : !det?.audience_error && <span style={{ color: "var(--faint)" }}>—</span>}
-            {det?.audience_error && <span title={det.audience_error} style={{ color: "var(--warning)" }}>{T("팔로워 구성 수집 실패")}: {det.audience_error.slice(0, 80)}</span>}
-            {bucketOf(c) === "connected" && igd?.collectReady && <span style={{ color: "var(--faint)" }}>
-              {det?.backfill_done_at ? `${T("과거분 완료")} ${localDT(det.backfill_done_at)}` : T("과거분 채우기 대기 (자동)")}</span>}
+          {/* 연결 수집: 마지막 수집일, 아래에 과거분 완료·대기 */}
+          <td style={{ fontSize: 12 }}><div style={{ display: "grid", gap: 3 }}>
+            <span className="num" style={{ color: synced ? "var(--accent-ink)" : "var(--faint)" }}>{synced ? `✓ ${synced}` : "—"}</span>
+            {fillOn && <span style={sub}>{det?.backfill_done_at ? `${T("과거분 완료")} ${localDT(det.backfill_done_at)}` : T("과거분 채우기 대기 (자동)")}</span>}
           </div></td>
-          <td style={{ fontSize: 12, maxWidth: 220, whiteSpace: "normal" }}>{(() => {
-            const a = igd?.attempts.get(c.id);
-            const v = igTryView(a);
-            if (!a || !v) return <span style={{ color: "var(--faint)" }}>—</span>;
-            return (<div style={{ display: "grid", gap: 3, justifyItems: "start" }}>
-              <span className={`pill ${v.cls}`} style={{ whiteSpace: "normal" }}><span className="d" />{v.text}</span>
-              <span style={{ color: "var(--faint)" }}>{localDT(a.started_at)}{a.device ? ` · ${a.device}` : ""}{a.messaging ? " · DM" : ""}</span>
-              {a.detail && a.result !== "connected" && a.result !== "pending" && <span title={a.detail} style={{ color: "var(--muted)", wordBreak: "break-all" }}>{a.detail.slice(0, 80)}</span>}
-            </div>);
-          })()}</td>
+          {/* 공개 데이터 수집 */}
           <td style={{ fontSize: 12 }}>{(() => {
             const ds = disc?.byCreator.get(c.id);
             if (!disc?.configured) return <span style={{ color: "var(--faint)" }}>{T("미설정")}</span>;
@@ -1269,17 +1270,39 @@ function ConnTable({ creators }: { creators: Creator[] }) {
               {ds.ok === false
                 ? <span className="pill p-warn" title={ds.error_message ?? ""}><span className="d" />{T("조회 실패")}</span>
                 : <span className="num" style={{ color: "var(--accent-ink)" }}>✓ {last ?? "—"}</span>}
-              {ds.ok === false && <span style={{ color: "var(--muted)", maxWidth: 240, whiteSpace: "normal" }}>{T(DISC_REASON[ds.error_code ?? ""] ?? DISC_REASON.other)}{last ? ` · ${T("마지막 성공")} ${last}` : ""}</span>}
-              {ds.backfill_done_at && <span style={{ color: "var(--faint)" }}>{T("과거분 수집 완료")}</span>}
+              {ds.ok === false && <span style={{ color: "var(--muted)", maxWidth: 200, whiteSpace: "normal" }}>{T(DISC_REASON[ds.error_code ?? ""] ?? DISC_REASON.other)}{last ? ` · ${T("마지막 성공")} ${last}` : ""}</span>}
+              {ds.backfill_done_at && <span style={sub}>{T("과거분 수집 완료")}</span>}
             </div>);
           })()}</td>
-          <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
-            {pend && <><button className="btn acc" style={{ padding: "6px 11px", fontSize: 12, marginRight: 6 }} onClick={() => decide(c, "approve")}>{T("승인")}</button>
-              <button className="btn" style={{ padding: "6px 11px", fontSize: 12, marginRight: 6 }} onClick={() => decide(c, "reject")}>{T("거절")}</button></>}
-            {needLink && <button className="btn acc" style={{ padding: "6px 11px", fontSize: 12, marginRight: 6 }} onClick={() => copyConnectLink(c)}>{copiedId === c.id ? T("복사됨 ✓") : T("연결 링크 복사")}</button>}
-            {s === "active" && <button className="btn" style={{ padding: "6px 11px", fontSize: 12, marginRight: 6 }} disabled={syncing === c.id} onClick={() => sync(c)}>{syncing === c.id ? T("동기화 중…") : T("동기화")}</button>}
-            {bucketOf(c) === "connected" && igd?.collectReady && <button className="btn" style={{ padding: "6px 11px", fontSize: 12, marginRight: 6 }} disabled={!!igFill} onClick={() => igBackfill(c)}>{igFill === c.id ? T("채우는 중…") : T("과거분 채우기")}</button>}
-            <button className="btn" style={{ padding: "6px 11px", fontSize: 12 }} onClick={() => setConn(c)}>{bucketOf(c) === "none" ? T("연동하기") : T("재연동")}</button></td></tr>);
+          {/* 마지막 연결 시도 */}
+          <td style={{ fontSize: 12, maxWidth: 200, whiteSpace: "normal" }}>{(() => {
+            const a = igd?.attempts.get(c.id);
+            const v = igTryView(a);
+            if (!a || !v) return <span style={{ color: "var(--faint)" }}>—</span>;
+            return (<div style={{ display: "grid", gap: 3, justifyItems: "start" }}>
+              <span className={`pill ${v.cls}`} style={{ whiteSpace: "normal" }}><span className="d" />{v.text}</span>
+              <span style={{ color: "var(--faint)" }}>{localDT(a.started_at)}{a.device ? ` · ${a.device}` : ""}{a.messaging ? " · DM" : ""}</span>
+              {a.detail && a.result !== "connected" && a.result !== "pending" && <span title={a.detail} style={{ color: "var(--muted)", wordBreak: "break-all" }}>{a.detail.slice(0, 80)}</span>}
+            </div>);
+          })()}</td>
+          {/* 마지막 오류: 실제 오류만. 없으면 — */}
+          <td style={{ fontSize: 12, maxWidth: 220, whiteSpace: "normal" }}><div style={{ display: "grid", gap: 3 }}>
+            {err && <span title={err.detail} style={{ color: "var(--muted)" }}>{err.text}{det?.last_error_at ? <span style={{ color: "var(--faint)" }}> · {localDT(det.last_error_at)}</span> : null}</span>}
+            {det?.audience_error && <span title={det.audience_error} style={{ color: "var(--warning)" }}>{T("팔로워 구성 수집 실패")}: {det.audience_error.slice(0, 80)}</span>}
+            {!err && !det?.audience_error && <span style={{ color: "var(--faint)" }}>—</span>}
+          </div></td>
+          {/* 버튼: 주요 버튼 1개 + 「⋯」. 계정명 불일치면 승인·거절을 바로 */}
+          <td style={{ textAlign: "right", whiteSpace: "nowrap" }}><span style={{ display: "inline-flex", gap: 6, alignItems: "center" }}>
+            {pend && <><button className="btn acc" style={{ padding: "6px 11px", fontSize: 12 }} onClick={() => decide(c, "approve")}>{T("승인")}</button>
+              <button className="btn" style={{ padding: "6px 11px", fontSize: 12 }} onClick={() => decide(c, "reject")}>{T("거절")}</button></>}
+            {s === "active"
+              ? <button className="btn" style={{ padding: "6px 11px", fontSize: 12 }} disabled={syncing === c.id} onClick={() => sync(c)}>{syncing === c.id ? T("동기화 중…") : T("동기화")}</button>
+              : needLink && <button className="btn acc" style={{ padding: "6px 11px", fontSize: 12 }} onClick={() => copyConnectLink(c)}>{copiedId === c.id ? T("복사됨 ✓") : T("연결 링크 복사")}</button>}
+            <RowMenu items={[
+              fillOn && { label: igFill === c.id ? T("채우는 중…") : T("과거분 채우기"), disabled: !!igFill, onClick: () => igBackfill(c) },
+              { label: bucketOf(c) === "none" ? T("연동하기") : T("재연동"), onClick: () => setConn(c) },
+            ]} />
+          </span></td></tr>);
       })}
     </tbody></table></div>
     {igd?.collectReady && <InsightShotAdmin creators={creators} />}
@@ -1496,7 +1519,12 @@ function AssignEditor({ d, month }: { d: Bundle; month: string }) {
   const [pa, setPa] = useState<Record<string, number>>({}); // `${productId}|${creatorName}` → qty
   const codeNum = (c: Creator) => { const m = c.code?.match(/\d+/); return m ? +m[0] : Infinity; };
   const qOf = (name: string) => d.assignments.find((a) => a.brandId === brand && a.creatorId === name && a.yearMonth === month)?.quota ?? 0;
-  const actives = d.creators.filter((c) => c.status === "active" && !c.dormant && inContractMonth(c, month)).sort((a, b) => {
+  // 선택 월 기준 숨김 규칙 (계약종료는 종료한 달까지 보임, 휴면은 숨김). 이 달 배정이 있는 CC는 숨김 대상이어도 남김
+  const [showHidden, setShowHidden] = useState(false);
+  const hasAsgThisMonth = (name: string) => d.assignments.some((a) => a.creatorId === name && a.yearMonth === month && a.quota > 0);
+  const pool = d.creators.filter((c) => c.status === "active");
+  const hiddenN = pool.filter((c) => isHiddenCreator(c, month) && !hasAsgThisMonth(c.name)).length;
+  const actives = pool.filter((c) => showHidden || !isHiddenCreator(c, month) || hasAsgThisMonth(c.name)).sort((a, b) => {
     if (sortBy === "name") return a.name.localeCompare(b.name);
     if (sortBy === "assigned") return qOf(b.name) - qOf(a.name);
     return codeNum(a) - codeNum(b); // code
@@ -1526,17 +1554,20 @@ function AssignEditor({ d, month }: { d: Bundle; month: string }) {
   const prodTotalFor = (name: string) => prods.reduce((s, p) => s + (pa[paKey(p.id, name)] ?? 0), 0);
   const prodRowTotal = (pid: string) => actives.reduce((s, c) => s + (pa[paKey(pid, c.name)] ?? 0), 0);
   // 배정 수량만큼 제작 일정(계획 콘텐츠) 자동 생성 — 이미 있는 만큼은 건너뜀
+  // 지금 종료·휴면인 CC의 카드는 과거 달이라도 만들지 않음 (기존 카드는 그대로)
   async function generateSchedule() {
     let created = 0;
+    const skipped = new Set<string>();
+    const targets = actives.filter((c) => { const ok = canCreateCard(d.creators, c.name, month); if (!ok && qOf(c.name) > 0) skipped.add(c.name); return ok; });
     try {
       if (prods.length) {
-        for (const p of prods) for (const c of actives) {
+        for (const p of prods) for (const c of targets) {
           const qty = pa[paKey(p.id, c.name)] ?? 0;
           const existing = d.contents.filter((x) => x.creatorName === c.name && (x.brandName === brand || x.brandId === brand) && x.product === p.name && x.status !== "canceled" && contentMonth(x) === month).length;
           for (let i = existing; i < qty; i++) { const nc = await createPlannedContent(brand, c.name, p.name, d.brands, d.creators, month); d.contents.push(nc); created++; }
         }
       } else {
-        for (const c of actives) {
+        for (const c of targets) {
           const qty = qOf(c.name);
           const label = `${brand} ${T("콘텐츠")}`;
           const existing = d.contents.filter((x) => x.creatorName === c.name && (x.brandName === brand || x.brandId === brand) && x.status !== "canceled" && contentMonth(x) === month).length;
@@ -1544,7 +1575,8 @@ function AssignEditor({ d, month }: { d: Bundle; month: string }) {
         }
       }
       setTick((t) => t + 1);
-      alert(created ? `${created}${T("건의 제작 일정을 생성했습니다.")}` : T("이미 최신 상태입니다."));
+      const skipNote = skipped.size ? `\n${T("제외")}: ${[...skipped].map((n) => `${n}${hiddenSuffix(d.creators.find((c) => c.name === n))}`).join(", ")}` : "";
+      alert((created ? `${created}${T("건의 제작 일정을 생성했습니다.")}` : T("이미 최신 상태입니다.")) + skipNote);
     } catch (e) { alert(T("생성 실패: ") + (e as Error).message); }
   }
   function set(name: string, delta: number) {
@@ -1555,15 +1587,18 @@ function AssignEditor({ d, month }: { d: Bundle; month: string }) {
     setTick((t) => t + 1);
     setAssignment(brand, name, month, finalQ, d.brands, d.creators).catch((e) => console.warn(e.message));
   }
-  // 지난달 배정 복사 — 매월 수작업 절감
+  // 지난달 배정 복사 — 매월 수작업 절감. 이 달에 계약이 없거나 휴면인 CC는 복사하지 않음
   async function copyLastMonth() {
     const [y, m] = month.split("-").map(Number);
     const prev = new Date(y, m - 2, 1).toLocaleDateString("sv-SE").slice(0, 7);
     const prevAsg = d.assignments.filter((a) => a.brandId === brand && a.yearMonth === prev);
     if (!prevAsg.length) { alert(`${prev} ${T("배정이 없습니다.")}`); return; }
-    if (!confirm(`${prev} ${T("배정")} ${prevAsg.length}${T("건을")} ${month}${T("로 복사할까요?")}`)) return;
+    const { copy, excluded } = planCopyLastMonth(prevAsg, d.creators, month);
+    const exNote = excluded.length ? `\n${T("제외")}: ${excluded.map((e) => `${e.name}(${T(e.reason)})`).join(", ")}` : "";
+    if (!copy.length) { alert(`${prev} ${T("배정")} ${prevAsg.length}${T("건 모두 복사 대상이 아닙니다.")}${exNote}`); return; }
+    if (!confirm(`${prev} ${T("배정")} ${copy.length}${T("건을")} ${month}${T("로 복사할까요?")}${exNote}`)) return;
     try {
-      for (const a of prevAsg) {
+      for (const a of copy) {
         const ex = d.assignments.find((x) => x.brandId === brand && x.creatorId === a.creatorId && x.yearMonth === month);
         if (ex) ex.quota = a.quota; else d.assignments.push({ id: `${brand}|${a.creatorId}|${month}`, brandId: brand, creatorId: a.creatorId, yearMonth: month, quota: a.quota });
         await setAssignment(brand, a.creatorId, month, a.quota, d.brands, d.creators);
@@ -1571,10 +1606,10 @@ function AssignEditor({ d, month }: { d: Bundle; month: string }) {
       setTick((t) => t + 1); setSaved(true); setTimeout(() => setSaved(false), 1600);
     } catch (e) { alert(T("복사 실패: ") + (e as Error).message); }
   }
-  // 배정 저장(전체 재적용) — 실제 반영 확인용
+  // 배정 저장(전체 재적용) — 실제 반영 확인용. 숨김 대상 CC는 이미 배정이 있는 것만 다시 저장 (새로 0건을 쓰지 않음)
   async function saveAll() {
     try {
-      for (const c of actives) await setAssignment(brand, c.name, month, qOf(c.name), d.brands, d.creators);
+      for (const c of actives) if (!isHiddenCreator(c, month) || qOf(c.name) > 0) await setAssignment(brand, c.name, month, qOf(c.name), d.brands, d.creators);
       setSaved(true); setTimeout(() => setSaved(false), 1600);
     } catch (e) { alert(T("저장 실패: ") + (e as Error).message); }
   }
@@ -1588,6 +1623,7 @@ function AssignEditor({ d, month }: { d: Bundle; month: string }) {
         <option value="name">{T("이름순")}</option>
         <option value="assigned">{T("배정 많은순")}</option>
       </select>
+      <HiddenToggle n={hiddenN} on={showHidden} onChange={setShowHidden} style={{ alignSelf: "center" }} />
       <button className="btn" style={{ marginLeft: "auto" }} onClick={copyLastMonth} title={T("지난달 배정을 이번 달로 복사")}>{T("지난달 복사")}</button>
       <button className="btn" style={{ minWidth: 88 }} onClick={saveAll}>{saved ? "✓ " + T("저장됨") : T("배정 저장")}</button>
       <button className="btn acc" onClick={generateSchedule}>{T("제작 일정 생성")}</button>
@@ -1631,11 +1667,12 @@ function AssignEditor({ d, month }: { d: Bundle; month: string }) {
         const q = qOf(c.name); const tot = totalFor(c.name); const cap = capOf(c.name);
         const done = d.contents.filter((ct) => ct.brandId === brand && ct.creatorName === c.name && ct.status === "uploaded" && monthOf(ct) === month).length;
         const over = tot > cap;
-        return (<tr key={c.id}><td><b>{withCode(c.name)}</b></td>
+        const blocked = noNewWorkReason(c, month); // 종료·휴면: 새 배정(+)은 막고 줄이기(−)만 허용
+        return (<tr key={c.id} style={isHiddenCreator(c, month) ? { opacity: 0.6 } : undefined}><td><b>{withCode(c.name)}</b>{isHiddenCreator(c, month) && <span style={{ marginLeft: 6 }}><CreatorStateBadge c={c} small /></span>}</td>
           <td><span className="qstep">
             <button onClick={() => set(c.name, -1)}>−</button>
             <input value={q} readOnly />
-            <button onClick={() => set(c.name, 1)}>+</button>
+            <button onClick={() => set(c.name, 1)} disabled={!!blocked} title={blocked ? T(blocked) : undefined}>+</button>
           </span></td>
           <td className="num">{done}</td>
           <td className="num" style={{ color: over ? "var(--critical)" : "var(--muted)", fontWeight: over ? 600 : 400 }}>{tot}/{cap || "—"}{over ? " ⚠" : ""}</td></tr>);
@@ -1655,7 +1692,7 @@ function AssignEditor({ d, month }: { d: Bundle; month: string }) {
             {actives.map((c) => {
               const v = pa[paKey(p.id, c.name)] ?? 0;
               return <td key={c.id} style={{ textAlign: "center" }}>
-                <input className="rate-in" style={{ width: 46, textAlign: "center", background: v ? "var(--accent-weak)" : undefined }} type="number" min={0}
+                <input className="rate-in" style={{ width: 46, textAlign: "center", background: v ? "var(--accent-weak)" : undefined }} type="number" min={0} disabled={!v && !!noNewWorkReason(c, month)}
                   value={v || ""} onChange={(e) => setProdQty(p.id, c.name, Math.max(0, +e.target.value || 0))} />
               </td>;
             })}
@@ -1912,7 +1949,10 @@ function ScheduleEditor({ d, creatorName, brandName, readonly, includeDeals, mon
       const quota = asgQ || mc?.quota || (inP ? (b.monthlyQuota ?? 0) : 0);
       const mine = d.contents.filter((c) => c.kind === "pr" && c.status !== "canceled" && (c.brandName === b.name || c.brandId === b.name) && contentMonth(c) === fMonth);
       const created = mine.length, uploaded = mine.filter((c) => c.status === "uploaded").length;
-      return { b, asgQ, quota, created, uploaded, inprog: created - uploaded, missing: Math.max(0, quota - created) };
+      // 부족 건수: 종료·휴면 CC 배정 몫(카드를 만들지 않는 분)은 뺀다. gen = 「일정 등록」으로 실제 만들어지는 수
+      const asgs = d.assignments.filter((a) => a.brandId === b.name && a.yearMonth === fMonth);
+      const sf = cardShortfall(asgs, (n) => mine.filter((x) => x.creatorName === n).length, d.creators, fMonth);
+      return { b, asgQ, quota, created, uploaded, inprog: created - uploaded, missing: Math.max(0, quota - created - sf.blocked), gen: sf.gen };
     })
     // 그 달 배정 0 + 콘텐츠 0 인 브랜드는 숨김
     .filter((x) => x.asgQ > 0 || x.created > 0)
@@ -1923,6 +1963,7 @@ function ScheduleEditor({ d, creatorName, brandName, readonly, includeDeals, mon
     try {
       const asgs = d.assignments.filter((a) => a.brandId === bn && a.yearMonth === fMonth);
       for (const a of asgs) {
+        if (!canCreateCard(d.creators, a.creatorId, fMonth)) continue; // 지금 종료·휴면인 CC는 과거 달이라도 만들지 않음
         const existing = d.contents.filter((x) => x.creatorName === a.creatorId && (x.brandName === bn || x.brandId === bn) && x.status !== "canceled" && contentMonth(x) === fMonth).length;
         for (let i = existing; i < a.quota; i++) { const nc = await createPlannedContent(bn, a.creatorId, `${bn} ${T("콘텐츠")}`, d.brands, d.creators, fMonth); d.contents.push(nc); created++; }
       }
@@ -2000,7 +2041,7 @@ function ScheduleEditor({ d, creatorName, brandName, readonly, includeDeals, mon
     {showBrandProg && brandProg.length > 0 && <div style={{ marginBottom: 14 }}>
       <div className="sec-h" style={{ margin: "0 0 8px" }}><h2 style={{ fontSize: 14 }}>{T("전략 브랜드 진행 현황")}</h2><span className="hint">{fMonth.slice(0, 4)}. {+fMonth.slice(5)}{T("월")} · {T("배정 물량 기준")}</span></div>
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill,minmax(215px,1fr))", gap: 10 }}>
-        {brandProg.map(({ b, quota, uploaded, inprog, missing }) => {
+        {brandProg.map(({ b, quota, uploaded, inprog, missing, gen }) => {
           const upPct = quota ? Math.min(100, uploaded / quota * 100) : (uploaded ? 100 : 0);
           const ipPct = quota ? Math.min(100 - upPct, inprog / quota * 100) : 0;
           return <div key={b.id} className="card" style={{ padding: 12 }}>
@@ -2016,7 +2057,7 @@ function ScheduleEditor({ d, creatorName, brandName, readonly, includeDeals, mon
               <span style={{ color: "#3fb984", fontWeight: 600 }}>● {T("업로드")} {uploaded}</span>
               <span style={{ color: "var(--accent)", fontWeight: 600 }}>● {T("진행중")} {inprog}</span>
               {missing > 0 && <span style={{ color: "#d98a4a", fontWeight: 600 }}>● {T("미생성")} {missing}</span>}
-              {!readonly && missing > 0 && <button className="btn sm" style={{ marginLeft: "auto", padding: "3px 8px", fontSize: 11 }} onClick={() => genMissing(b.name)}>+ {T("일정 등록")}</button>}
+              {!readonly && gen > 0 && <button className="btn sm" style={{ marginLeft: "auto", padding: "3px 8px", fontSize: 11 }} onClick={() => genMissing(b.name)}>+ {T("일정 등록")}</button>}
             </div>
           </div>;
         })}
@@ -2297,13 +2338,16 @@ function PayrollSlipModal({ slip, month, onClose }: { slip: PaySlip; month: stri
 /* 비용 관리 (단가 · 고정비 편집) */
 function CostTable({ creators }: { creators: Creator[] }) {
   const [, setTick] = useState(0);
-  const list = [...creators].sort(cmpCreatorByCode);
-  return (
+  const [showHidden, setShowHidden] = useState(false); // 종료·휴면 CC 기본 숨김
+  const { shown, hidden } = splitCreators(creators);
+  const list = [...(showHidden ? creators : shown)].sort(cmpCreatorByCode);
+  return (<>
+    {hidden.length > 0 && <div className="filterbar"><HiddenToggle n={hidden.length} on={showHidden} onChange={setShowHidden} /></div>}
     <div className="tablewrap"><table><thead><tr>
       <th>{T("크리에이터")}</th><th>{T("릴스 1건당")}</th><th>{T("2차 활용")}</th><th>{T("오프라인 방문 PR")}</th><th>{T("월 보수")}</th><th>{T("월 예상(릴스)")}</th>
     </tr></thead><tbody>
       {list.map((c) => (
-        <tr key={c.id}><td><b>{withCode(c.name)}</b></td>
+        <tr key={c.id}><td><b>{withCode(c.name)}</b>{isHiddenCreator(c) && <span style={{ marginLeft: 6 }}><CreatorStateBadge c={c} small /></span>}</td>
           {(["reels", "secondary", "offline"] as const).map((k) => (
             <td key={k}><input className="rate-in" type="number" defaultValue={c.rates[k]} onChange={(e) => { c.rates[k] = +e.target.value || 0; setTick((t) => t + 1); }}
               onBlur={() => patchCreator(c.id, { rates: c.rates }).catch(() => { })} /></td>
@@ -2313,14 +2357,18 @@ function CostTable({ creators }: { creators: Creator[] }) {
           <td className="num" style={{ fontWeight: 600 }}>{yen(c.rates.reels * (c.monthlyQuota ?? 0))}</td></tr>
       ))}
     </tbody></table></div>
-  );
+  </>);
 }
 
 /* 크리에이터 인사이트 + AI 코치 */
 function Insights({ creators, contents, onNav }: { creators: Creator[]; contents: Content[]; onNav?: (pane: string) => void }) {
   const codeNum = (c: Creator) => { const m = c.code?.match(/\d+/); return m ? +m[0] : Infinity; };
-  const actives = creators.filter((c) => c.status === "active").sort((a, b) => codeNum(a) - codeNum(b) || a.name.localeCompare(b.name));
-  const [name, setName] = useState(actives[0]?.name ?? "hina");
+  const [showHidden, setShowHidden] = useState(false); // 종료·휴면 CC 기본 숨김
+  const allActives = creators.filter((c) => c.status === "active").sort((a, b) => codeNum(a) - codeNum(b) || a.name.localeCompare(b.name));
+  const hiddenN = allActives.filter((c) => isHiddenCreator(c)).length;
+  const [name, setName] = useState(() => (allActives.find((c) => !isHiddenCreator(c)) ?? allActives[0])?.name ?? "hina");
+  // 선택 중인 CC는 숨김 대상이어도 목록에 남김 (「(종료)」 표시)
+  const actives = showHidden ? allActives : allActives.filter((c) => !isHiddenCreator(c) || c.name === name);
   const [ai, setAi] = useState<{ t: string; s: string }[] | null>(null);
   const c = creators.find((x) => x.name === name)!;
   const points = useFollowerSeries(c?.id);
@@ -2344,7 +2392,9 @@ function Insights({ creators, contents, onNav }: { creators: Creator[]; contents
     setAi(cards);
   }
   return (<>
-    <div className="filterbar"><select value={name} onChange={(e) => { setName(e.target.value); setAi(null); }}>{actives.map((x) => <option key={x.id} value={x.name}>{withCode(x.name)} · {x.handle}</option>)}</select></div>
+    <div className="filterbar"><select value={name} onChange={(e) => { setName(e.target.value); setAi(null); }}>{actives.map((x) => <option key={x.id} value={x.name}>{withCode(x.name)} · {x.handle}{hiddenSuffix(x)}</option>)}</select>
+      <HiddenToggle n={hiddenN} on={showHidden} onChange={setShowHidden} />
+      {c && isHiddenCreator(c) && <CreatorStateBadge c={c} small />}</div>
     <div className="grid-kpi">
       <Kpi lab={T("팔로워")} val={fmt(c.followers)} delta={hasTrend ? `${pct >= 0 ? "+" : ""}${pct.toFixed(1)}%` : undefined} dir={hasTrend ? (pct >= 0 ? "up" : "down") : undefined} spark={hasTrend ? series.map((v) => v / 1000) : undefined} />
       <Kpi lab={T("총 조회수")} val={hasReal ? fmt(totalViews) : "—"} />
@@ -2440,8 +2490,14 @@ function AccountsTable({ creators, brands, email }: { creators: Creator[]; brand
   const qq = q.trim().toLowerCase();
   const match = (a: AccountRow) => !qq || [accName(a), a.email, a.creatorCode ?? "", ...(a.brandNames ?? [])].join(" ").toLowerCase().includes(qq);
   const list = (rows ?? []).filter(match).sort((a, b) => accName(a).localeCompare(accName(b), "ja"));
-  const on = list.filter((a) => a.status !== "disabled");
-  const off = list.filter((a) => a.status === "disabled");
+  // 종료·휴면 CC의 계정은 아래쪽에 따로 접어 둠 (로그인 끄는 것을 잊지 않게 「로그인 가능 N」 표시)
+  const crByName = new Map(creators.map((c) => [c.name, c]));
+  const endedCr = (a: AccountRow) => { const c = a.role === "creator" && a.creatorName ? crByName.get(a.creatorName) : undefined; return c && isHiddenCreator(c) ? c : undefined; };
+  const endedAcc = list.filter((a) => endedCr(a));
+  const endedLoginN = endedAcc.filter((a) => a.status !== "disabled").length;
+  const [showEndedAcc, setShowEndedAcc] = useState(false);
+  const on = list.filter((a) => a.status !== "disabled" && !endedCr(a));
+  const off = list.filter((a) => a.status === "disabled" && !endedCr(a));
 
   async function reactivate(a: AccountRow) {
     setBusy(true);
@@ -2463,7 +2519,7 @@ function AccountsTable({ creators, brands, email }: { creators: Creator[]; brand
     if (a.role === "admin") return <span style={{ color: "var(--muted)" }}>81degree</span>;
     if (a.role === "ahchannel") return <span style={{ color: "var(--muted)" }}>ah!channel</span>;
     if (a.role === "creator") return a.creatorName
-      ? <span className="chip">{a.creatorCode ? a.creatorCode + " · " : ""}{a.creatorName}{a.creatorDormant ? ` (${T("휴면")})` : ""}</span>
+      ? <span className="chip">{a.creatorCode ? a.creatorCode + " · " : ""}{a.creatorName}{hiddenSuffix(crByName.get(a.creatorName)) || (a.creatorDormant ? ` (${T("휴면")})` : "")}</span>
       : <span style={{ color: "var(--faint)", fontSize: 12.5 }}>{T("연결된 CC 없음 → 크리에이터 관리에서 연결")}</span>;
     return a.brandNames?.length
       ? <span style={{ display: "inline-flex", flexWrap: "wrap", gap: 4 }}>{a.brandNames.map((n) => <span key={n} className="chip">{n}</span>)}</span>
@@ -2524,6 +2580,15 @@ function AccountsTable({ creators, brands, email }: { creators: Creator[]; brand
         </div>;
       })}
       {!on.length && <div className="placeholder">{qq ? T("검색 결과가 없어요. 검색어를 바꿔 보세요.") : T("등록된 계정이 없어요.")}</div>}
+      {endedAcc.length > 0 && <div style={{ marginTop: 8, marginBottom: 8 }}>
+        <button className="btn" onClick={() => setShowEndedAcc((v) => !v)} style={endedLoginN ? { borderColor: "var(--warning)" } : undefined}>
+          {showEndedAcc ? "▾" : "▸"} {T("종료·휴면 CC 계정")} {endedAcc.length}
+          <span style={{ marginLeft: 6, color: endedLoginN ? "var(--warning)" : "var(--faint)", fontWeight: 700 }}>({T("로그인 가능")} {endedLoginN})</span></button>
+        {showEndedAcc && <div style={{ marginTop: 10 }}>
+          <div className="note" style={{ marginBottom: 8 }}>{T("계약종료·휴면 CC의 계정입니다. 더 이상 쓰지 않으면 「⋯ → 비활성화」로 로그인을 꺼 주세요.")}</div>
+          {table(endedAcc)}
+        </div>}
+      </div>}
       {off.length > 0 && <div style={{ marginTop: 8 }}>
         <button className="btn" onClick={() => setShowOff((v) => !v)}>{showOff ? "▾" : "▸"} {T("비활성 계정")} ({off.length})</button>
         {showOff && <div style={{ marginTop: 10 }}>
@@ -2712,7 +2777,7 @@ function InviteModal({ onClose, onSaved, creators, brands, canMakeAdmin }: { onC
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   const [ok, setOk] = useState(false);
-  const creatorNames = creators.map((c) => c.name);
+  const creatorNames = creators.filter((c) => !isHiddenCreator(c)).map((c) => c.name); // 소속 후보: 종료·휴면 CC 제외
   const brandNames = brands?.length ? brands.map((b) => b.name) : ALL_BRANDS;
   const scopes = role === "admin" ? ["81degree"] : role === "ahchannel" ? ["ah!channel"] : role === "brand" ? brandNames : (creatorNames.length ? creatorNames : ["hina"]);
   const finalScope = role === "admin" ? "81degree" : role === "ahchannel" ? "ah!channel" : scope;
@@ -3901,7 +3966,7 @@ function BrandCreators({ d, names, rows }: { d: Bundle; names: string[]; rows: C
     </div>
     {view === "table"
       ? <BrandCreatorTable rows={rows} allContents={d.contents.filter((c) => !!c.brandId && names.includes(c.brandId))} />
-      : <CreatorDirectory creators={d.creators.filter((c) => c.status === "active")} allContents={d.contents} />}
+      : <CreatorDirectory creators={d.creators.filter((c) => c.status === "active" && !isHiddenCreator(c))} allContents={d.contents} />}{/* 브랜드에게는 종료·휴면 CC를 보여주지 않음 */}
   </>);
 }
 
@@ -4046,8 +4111,12 @@ function CreatorSettlement({ d, me, secReqs }: { d: Bundle; me: string; secReqs:
 
 /* CC 피드백 — 인사이트 + 참조자료(오리엔) 대조하며 피드백 작성 (REQ-005) */
 function FeedbackView({ d, month }: { d: Bundle; month: string }) {
-  const actives = [...d.creators].filter((c) => c.status === "active").sort(cmpCreatorByCode);
-  const [name, setName] = useState(actives[0]?.name ?? "");
+  // 선택한 월 기준으로 종료·휴면 CC 숨김 (계약종료는 종료한 달까지 보임). 선택 중인 CC는 「(종료)」를 붙여 남김
+  const [showHidden, setShowHidden] = useState(false);
+  const allActives = [...d.creators].filter((c) => c.status === "active").sort(cmpCreatorByCode);
+  const [name, setName] = useState(() => (allActives.find((c) => !isHiddenCreator(c, month)) ?? allActives[0])?.name ?? "");
+  const hiddenN = allActives.filter((c) => isHiddenCreator(c, month)).length;
+  const actives = showHidden ? allActives : allActives.filter((c) => !isHiddenCreator(c, month) || c.name === name);
   const [body, setBody] = useState("");
   const [atts, setAtts] = useState<FeedbackAttachment[]>([]);
   const [upBusy, setUpBusy] = useState(false);
@@ -4072,7 +4141,9 @@ function FeedbackView({ d, month }: { d: Bundle; month: string }) {
   const stIn = { fontFamily: "var(--body)", fontSize: 13, padding: "8px 11px", borderRadius: 9, border: "1px solid var(--border-strong)", background: "var(--surface)", color: "var(--ink)" } as const;
   return (<>
     <div className="filterbar">
-      <select value={name} onChange={(e) => setName(e.target.value)}>{actives.map((c) => <option key={c.id} value={c.name}>{withCode(c.name)} · {c.handle}</option>)}</select>
+      <select value={name} onChange={(e) => setName(e.target.value)}>{actives.map((c) => <option key={c.id} value={c.name}>{withCode(c.name)} · {c.handle}{hiddenSuffix(c, month)}</option>)}</select>
+      <HiddenToggle n={hiddenN} on={showHidden} onChange={setShowHidden} />
+      {cr && isHiddenCreator(cr, month) && <CreatorStateBadge c={cr} small />}
       <span className="count">{month.slice(0, 4)}. {+month.slice(5)}{T("월")}</span>
     </div>
     <div className="grid-kpi" style={{ marginBottom: 16 }}>

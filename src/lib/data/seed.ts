@@ -58,8 +58,9 @@ creators.forEach((cr) => {
 // 예시: hina = 照合済み, merumi = 照合が必要 + まもなく満了
 Object.assign(creators.find((x) => x.name === "hina") ?? {}, { contractSignedOn: "2026-03-25", contractDate: "2026-04-01", contractEnd: "2027-03-31", monthlyQuota: 8, prCap: 2, shiftPerWeek: 2, shiftRemote: true, fixedCost: 120000, fixedCostTax: "excl", payCycle: "翌月末", contractDocUrl: "https://drive.google.com/", contractVerifiedAt: "2026-12-12T09:00:00Z", contractVerifiedBy: "yuta@81degree.com" });
 Object.assign(creators.find((x) => x.name === "merumi") ?? {}, { contractSignedOn: "2025-12-20", contractDate: "2026-01-01", contractEnd: new Date(Date.now() + 20 * 86400000).toLocaleDateString("sv-SE"), prCap: 3, shiftPerWeek: 3, shiftRemote: false, fixedCostTax: "incl", payCycle: "翌月10日", contractDocUrl: "https://drive.google.com/" });
-// 예시: 계약 상태 3단계 — seina·nanako = 계약종료(10/31, 휴면 값은 그대로) / momo2 = 휴면(계약 유지)
+// 예시: 계약 상태 3단계 — seina·nanako = 계약종료(10/31), rua = 계약종료(11/30) (휴면 값도 켜짐) / momo2 = 휴면(계약 유지)
 for (const n of ["seina", "nanako"]) Object.assign(creators.find((x) => x.name === n) ?? {}, { contractState: "ended", contractEndedOn: "2026-10-31", dormant: true });
+Object.assign(creators.find((x) => x.name === "rua") ?? {}, { contractState: "ended", contractEndedOn: "2026-11-30", dormant: true });
 Object.assign(creators.find((x) => x.name === "momo2") ?? {}, { dormant: true });
 
 const ct = (o: Partial<Content> & { id: string; creatorName: string; product: string }): Content => ({
