@@ -4,7 +4,9 @@ import type { Brand, BrandType, BrandWorkflow, BrandProduct, Creator, Content, C
 import { Avatar } from "./Avatar";
 import { Modal, Field, inp } from "./Modal";
 import { ContentArchive } from "./ContentArchive";
-import { TrendLine, MiniSpark, Donut, Bars } from "./charts";
+import { TrendLine, MiniSpark, Bars } from "./charts";
+import { GenderSplit, GeoList } from "./Audience";
+import { Insights, AutoSummary } from "./Insights";
 import { fmt, kfmt, yen, engRate, monthOf, contentMonth, registerCreatorCodes, withCode, creatorCode, localDT, canonicalIgUrl } from "@/lib/format";
 import { UNIT_PRICE, ALL_BRANDS, BRAND_COLOR, accounts as ACCOUNTS } from "@/lib/data/seed";
 import { supabaseConfigured, getSupabase } from "@/lib/supabase/client";
@@ -98,16 +100,6 @@ function useAudience(creatorId?: string | null): AudienceView {
   return aud;
 }
 const hasAudience = (a?: AudienceView | null) => !!a && (a.female != null || a.ages.some((x) => x[1] > 0) || a.countries.length > 0);
-// 성별 비율: 성별이 확인된 팔로워 기준. 미확인(보통 절반 이상)을 「남성」으로 보여 주지 않고 기준을 함께 적음
-export function GenderSplit({ aud }: { aud: Pick<AudienceView, "female" | "unknown"> }) {
-  if (aud.female == null) return <div className="note">{T("성별 데이터가 없어요.")}</div>;
-  return <>
-    <div className="donut-wrap"><Donut pct={aud.female} label={T("여성")} /><div className="legend"><div className="it"><span className="sw" style={{ background: "var(--accent)" }} />{T("여성")} <b className="num">{aud.female}%</b></div><div className="it"><span className="sw" style={{ background: "var(--surface-3)" }} />{T("남성")} <b className="num">{100 - aud.female}%</b></div></div></div>
-    <div className="gender-basis">{T("성별이 확인된 팔로워 기준")}{aud.unknown != null && <> · {T("미확인")} {aud.unknown}%</>}</div>
-  </>;
-}
-// 국가 코드 → 표시명(간단 매핑; 없으면 코드 그대로)
-const COUNTRY_LABEL: Record<string, string> = { JP: "일본", KR: "한국", US: "미국", TW: "대만", CN: "중국", TH: "태국", VN: "베트남", HK: "홍콩", ID: "인도네시아", PH: "필리핀", SG: "싱가포르", GB: "영국", FR: "프랑스", DE: "독일", CA: "캐나다", AU: "호주" };
 // 기본 제목(「브랜드 콘텐츠」「브랜드 콘텐츠 2」 등)을 화면 언어로 바꾸고,
 // 같은 크리에이터×브랜드×월에 2건 이상이면 「(1/2)」 번호를 붙인다. 저장된 제목은 그대로(표시만).
 const DEFAULT_TITLE_RE = /^(.+) (?:콘텐츠|コンテンツ)(?: (\d+))?$/;
@@ -124,25 +116,6 @@ function contentLabel(c: Content, all: Content[]): string {
   const seq = (x: Content) => +(x.product?.match(DEFAULT_TITLE_RE)?.[2] ?? 0);
   const group = all.filter((x) => sameSlot(x, c)).sort((a, b) => seq(a) - seq(b) || (a.sched?.upload ?? "9999").localeCompare(b.sched?.upload ?? "9999") || a.id.localeCompare(b.id));
   return group.length >= 2 ? `${base} (${group.indexOf(c) + 1}/${group.length})` : base;
-}
-// 국가/도시 상위 목록 렌더 (막대)
-function GeoList({ title, items }: { title: string; items: [string, number][] }) {
-  if (!items?.length) return null;
-  const max = Math.max(1, ...items.map((i) => i[1]));
-  return (
-    <div style={{ marginTop: 14 }}>
-      <div className="sec-h" style={{ margin: "0 0 8px" }}><h2>{title}</h2></div>
-      <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-        {items.map(([k, v]) => (
-          <div key={k} style={{ display: "grid", gridTemplateColumns: "90px 1fr 42px", gap: 8, alignItems: "center", fontSize: 12.5 }}>
-            <span style={{ whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{COUNTRY_LABEL[k] ? T(COUNTRY_LABEL[k]) : k}</span>
-            <div style={{ height: 8, background: "var(--surface-3)", borderRadius: 5, overflow: "hidden" }}><div style={{ height: "100%", width: `${v / max * 100}%`, background: "var(--accent)", borderRadius: 5 }} /></div>
-            <span className="num" style={{ textAlign: "right", color: "var(--muted)" }}>{v}%</span>
-          </div>
-        ))}
-      </div>
-    </div>
-  );
 }
 
 function Ring({ p, label }: { p: number; label: string }) {
@@ -515,7 +488,6 @@ function DRow({ k, v }: { k: string; v?: React.ReactNode }) {
 }
 function CreatorDetailModal({ creator: c, contents, onClose, onEdit, onSaved }: { creator: Creator; contents: Content[]; onClose: () => void; onEdit: () => void; onSaved?: () => void }) {
   const [tab, setTab] = useState<"info" | "insight">("info");
-  const [ai, setAi] = useState<{ t: string; s: string }[] | null>(null);
   const mine = contents.filter((x) => x.creatorName === c.name);
   const uploaded = mine.filter((x) => x.status === "uploaded");
   const totalViews = uploaded.reduce((s, x) => s + (x.views || 0), 0);
@@ -525,16 +497,6 @@ function CreatorDetailModal({ creator: c, contents, onClose, onEdit, onSaved }: 
   const pct = hasTrend ? ((series[series.length - 1] - series[0]) / series[0]) * 100 : 0;
   const ups = uploaded.filter((x) => x.views > 0);
   const avgEng = ups.length ? ups.reduce((s, x) => s + parseFloat(engRate(x)), 0) / ups.length : 0;
-  function runAI() {
-    const cards: { t: string; s: string }[] = [];
-    if (hasTrend) cards.push({ t: pct >= 15 ? T("성장 중") : T("성장 정체"), s: `+${pct.toFixed(0)}${T("% 성장.")}` });
-    if (ups.length) {
-      const best = [...ups].sort((a, b) => parseFloat(engRate(b)) - parseFloat(engRate(a)))[0];
-      cards.push({ t: T("베스트 콘텐츠"), s: `'${best.product}'${T("가 참여율")} ${engRate(best)}${T("로 최고. 유사 포맷 반복 추천.")}` });
-      cards.push({ t: T("활동 요약"), s: `${T("업로드")} ${ups.length}${T("건 · 평균 참여율")} ${avgEng.toFixed(1)}% · ${T("총 조회수")} ${fmt(totalViews)}` });
-    } else cards.push({ t: T("데이터 없음"), s: T("Instagram 연동·동기화 후 분석이 가능합니다.") });
-    setAi(cards);
-  }
   return (
     <Modal title={T("크리에이터 상세")} onClose={onClose} width={620}
       footer={<><button className="btn" onClick={onClose}>{T("닫기")}</button><button className="btn acc" onClick={onEdit}>{T("수정")}</button></>}>
@@ -579,11 +541,7 @@ function CreatorDetailModal({ creator: c, contents, onClose, onEdit, onSaved }: 
           <Kpi lab={T("업로드")} val={uploaded.length} unit={T("건")} />
         </div>
         {hasTrend && <div style={{ marginBottom: 14 }}><FollowerTrend points={points} hint={c.handle} /></div>}
-        <div className="card pad" style={{ marginBottom: 14 }}>
-          <div className="sec-h" style={{ margin: "0 0 12px" }}><h2>✨ {T("AI 성장 코치")}</h2><button className="btn acc" onClick={runAI}>{T("분석 실행")}</button></div>
-          {!ai ? <div className="note">{T("'분석 실행'을 누르면 성장률·아카이브 콘텐츠를 분석해 피드백과 추천을 제공합니다.")}</div>
-            : ai.map((f, i) => <div key={i} className="ai-card"><span className="ic">★</span><div><div className="t">{f.t}</div><div className="s">{f.s}</div></div></div>)}
-        </div>
+        <div style={{ marginBottom: 14 }}><AutoSummary creator={c} /></div>
         <div className="sec-h" style={{ margin: "0 0 10px" }}><h2>{T("콘텐츠 아카이브")}</h2><span className="hint">{c.handle}</span></div>
         <ContentArchive contents={mine} showCreator={false} />
       </>}
@@ -2414,68 +2372,6 @@ function CostTable({ creators }: { creators: Creator[] }) {
           <td className="num" style={{ fontWeight: 600 }}>{yen(c.rates.reels * (c.monthlyQuota ?? 0))}</td></tr>
       ))}
     </tbody></table></div>
-  </>);
-}
-
-/* 크리에이터 인사이트 + AI 코치 */
-function Insights({ creators, contents, onNav }: { creators: Creator[]; contents: Content[]; onNav?: (pane: string) => void }) {
-  const codeNum = (c: Creator) => { const m = c.code?.match(/\d+/); return m ? +m[0] : Infinity; };
-  const [showHidden, setShowHidden] = useState(false); // 종료·휴면 CC 기본 숨김
-  const allActives = creators.filter((c) => c.status === "active").sort((a, b) => codeNum(a) - codeNum(b) || a.name.localeCompare(b.name));
-  const hiddenN = allActives.filter((c) => isHiddenCreator(c)).length;
-  const [name, setName] = useState(() => (allActives.find((c) => !isHiddenCreator(c)) ?? allActives[0])?.name ?? "hina");
-  // 선택 중인 CC는 숨김 대상이어도 목록에 남김 (「(종료)」 표시)
-  const actives = showHidden ? allActives : allActives.filter((c) => !isHiddenCreator(c) || c.name === name);
-  const [ai, setAi] = useState<{ t: string; s: string }[] | null>(null);
-  const c = creators.find((x) => x.name === name)!;
-  const points = useFollowerSeries(c?.id);
-  const series = points.map((p) => p.followers);
-  const hasTrend = series.length > 1; // 팔로워 추이 실데이터 존재 여부
-  const pct = hasTrend ? ((series[series.length - 1] - series[0]) / series[0] * 100) : 0;
-  const aud = useAudience(c?.id);
-  const ups = contents.filter((x) => x.creatorName === name && x.status === "uploaded" && x.views > 0);
-  const totalViews = ups.reduce((s, x) => s + x.views, 0);
-  const avgEng = ups.length ? ups.reduce((s, x) => s + parseFloat(engRate(x)), 0) / ups.length : 0;
-  const hasReal = ups.length > 0; // 실제 콘텐츠 지표 존재 여부
-  const sel = { fontFamily: "var(--body)", fontSize: 13, padding: "8px 11px", borderRadius: 9, border: "1px solid var(--border-strong)", background: "var(--surface)", color: "var(--ink)", fontWeight: 500 } as const;
-  function runAI() {
-    const cards: { t: string; s: string }[] = [];
-    if (hasTrend) cards.push({ t: pct >= 15 ? T("성장 중") : T("성장 정체"), s: `+${pct.toFixed(0)}${T("% 성장.")}` });
-    if (ups.length) {
-      const best = [...ups].sort((a, b) => parseFloat(engRate(b)) - parseFloat(engRate(a)))[0];
-      cards.push({ t: T("베스트 콘텐츠"), s: `‘${best.product}’${T("가 참여율")} ${engRate(best)}${T("로 최고. 유사 포맷 반복 추천.")}` });
-      cards.push({ t: T("활동 요약"), s: `${T("업로드")} ${ups.length}${T("건 · 평균 참여율")} ${avgEng.toFixed(1)}% · ${T("총 조회수")} ${fmt(totalViews)}` });
-    } else cards.push({ t: T("데이터 없음"), s: T("Instagram 연동·동기화 후 분석이 가능합니다.") });
-    setAi(cards);
-  }
-  return (<>
-    <div className="filterbar"><select value={name} onChange={(e) => { setName(e.target.value); setAi(null); }}>{actives.map((x) => <option key={x.id} value={x.name}>{withCode(x.name)} · {x.handle}{hiddenSuffix(x)}</option>)}</select>
-      <HiddenToggle n={hiddenN} on={showHidden} onChange={setShowHidden} />
-      {c && isHiddenCreator(c) && <CreatorStateBadge c={c} small />}</div>
-    <div className="grid-kpi">
-      <Kpi lab={T("팔로워")} val={fmt(c.followers)} delta={hasTrend ? `${pct >= 0 ? "+" : ""}${pct.toFixed(1)}%` : undefined} dir={hasTrend ? (pct >= 0 ? "up" : "down") : undefined} spark={recentRun(points)} />
-      <Kpi lab={T("총 조회수")} val={hasReal ? fmt(totalViews) : "—"} />
-      <Kpi lab={T("평균 참여율")} val={hasReal ? avgEng.toFixed(1) : "—"} unit={hasReal ? "%" : ""} /><Kpi lab={T("업로드")} val={ups.length} unit={T("건")} />
-    </div>
-    <div className="two">
-      <FollowerTrend points={points} hint={c.handle} />
-      <div className="card pad"><div className="sec-h" style={{ margin: "0 0 14px" }}><h2>{T("오디언스")}</h2></div>
-        {!hasAudience(aud) ? <div className="note">{T("오디언스 데이터는 Instagram 인사이트 연동 후 표시됩니다.")}</div> : <>
-          <GenderSplit aud={aud} />
-          <div className="sec-h" style={{ margin: "18px 0 8px" }}><h2>{T("연령대")}</h2></div>
-          <Bars items={aud.ages} />
-          <GeoList title={T("국가")} items={aud.countries} />
-          <GeoList title={T("도시")} items={aud.cities} />
-        </>}
-      </div>
-    </div>
-    <div className="card pad" style={{ marginTop: 18 }}>
-      <div className="sec-h" style={{ margin: "0 0 12px" }}><h2>✨ {T("AI 성장 코치")}</h2><button className="btn acc" onClick={runAI}>{T("분석 실행")}</button></div>
-      {!ai ? <div className="note">{T("‘분석 실행’을 누르면 성장률·아카이브 콘텐츠를 분석해 피드백과 추천을 제공합니다.")}</div>
-        : ai.map((f, i) => <div key={i} className="ai-card"><span className="ic">★</span><div><div className="t">{f.t}</div><div className="s">{f.s}</div></div></div>)}
-    </div>
-    <div className="sec-h" style={{ marginTop: 22 }}><h2>{withCode(name)} {T("콘텐츠 아카이브")}</h2><span className="hint">{T("이 크리에이터의 SNS 콘텐츠")}</span></div>
-    <ContentArchive contents={contents.filter((x) => x.creatorName === name)} showCreator={false} compact limit={8} onMore={onNav ? () => onNav("a-archive") : undefined} />
   </>);
 }
 

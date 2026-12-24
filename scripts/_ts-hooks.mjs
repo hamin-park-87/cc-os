@@ -7,6 +7,7 @@ const src = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "src")
 registerHooks({
   resolve(spec, ctx, next) {
     let base = null;
+    if (spec === "next/server") return next("next/server.js", ctx);
     if (spec.startsWith("@/")) base = path.join(src, spec.slice(2));
     else if (spec.startsWith(".") && ctx.parentURL?.startsWith("file:") && !/\.\w+$/.test(spec)) base = path.join(path.dirname(fileURLToPath(ctx.parentURL)), spec);
     if (base) for (const f of [base, base + ".ts", path.join(base, "index.ts")]) if (/\.\w+$/.test(f) && existsSync(f)) return next(pathToFileURL(f).href, ctx);

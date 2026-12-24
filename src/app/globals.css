@@ -635,6 +635,51 @@
   /* 휴대폰 폭에서 숨기는 표 칸 (계정·권한 등) */
   @media (max-width:860px){ .m-hide{display:none} }
 
+  /* 크리에이터 인사이트 (요청서 ⑦) */
+  .ins-seg{display:inline-flex; flex-wrap:wrap; gap:4px}
+  .ins-seg button{font:inherit; font-size:12.5px; font-weight:600; padding:7px 12px; border-radius:9px; border:1px solid var(--border); background:var(--surface); color:var(--muted); cursor:pointer}
+  .ins-seg button.on{background:var(--accent-weak); color:var(--accent-ink); border-color:transparent}
+  .ins-basis{font-size:12.5px; color:var(--muted); margin-bottom:12px}
+  .ins-foot{font-size:11.5px; color:var(--faint); margin:8px 0 16px}
+  .ins-kpi{margin-bottom:0}
+  .ins-sub{font-size:11.5px; color:var(--muted); margin-top:6px}
+  .ins-none{color:var(--faint); font-weight:400; font-size:12px; font-family:var(--body); letter-spacing:0}
+  .ins-up{color:var(--accent-ink)} .ins-down{color:var(--critical)}
+  .ins-sec{margin-top:18px}
+  .ins-half{display:grid; grid-template-columns:1fr 1fr; gap:18px}
+  .ins-half>*,.two>*{min-width:0}
+  .ins-h3{font-size:13px; font-weight:600; margin:18px 0 10px}
+  .ins-bars{display:flex; gap:2px; position:relative}
+  .ins-col{flex:1 1 0; min-width:0; touch-action:pan-y}
+  .ins-col.on{background:var(--surface-2); border-radius:5px}
+  .ins-zero{position:absolute; left:0; right:-2px; height:1px; background:var(--border-strong)}
+  .ins-bar{position:absolute; left:50%; transform:translateX(-50%); width:min(70%,22px)}
+  .ins-bar.up{background:var(--accent); border-radius:4px 4px 0 0} .ins-bar.down{background:var(--critical); border-radius:0 0 4px 4px}
+  .ins-marks{display:flex; flex-wrap:wrap; justify-content:center; gap:2px; min-height:10px; margin-top:6px}
+  .ins-marks i,.ins-legend i{display:inline-block; width:8px; height:8px; border-radius:50%; border:2px solid var(--muted); background:transparent}
+  .ins-marks i.pr,.ins-legend i.pr{background:var(--ink); border-color:var(--ink)}
+  .ins-day{position:relative; z-index:1; font-size:10px; color:var(--faint); text-align:center; white-space:nowrap; height:14px; margin-top:3px}
+  .ins-legend{display:flex; flex-wrap:wrap; gap:14px; font-size:11.5px; color:var(--muted); margin-top:6px}
+  .ins-tip{white-space:normal; width:max-content; max-width:260px} .ins-tip-post{display:block}
+  .ins-more{margin-top:12px; font-size:12.5px} .ins-more summary{cursor:pointer; color:var(--muted)}
+  .ins-scroll{overflow-x:auto} .ins-more table{min-width:0; margin-top:8px} .ins-more th,.ins-more td{padding:6px 8px; font-size:12px}
+  .ins-month{display:grid; grid-template-columns:repeat(5,1fr); gap:12px} .ins-month .lab{font-size:12px; color:var(--muted)} .ins-month .v{font-size:20px; margin-top:4px}
+  .ins-table th,.ins-table td{padding:9px 8px} .ins-table th{font-size:12px; text-transform:none; letter-spacing:0; white-space:normal; word-break:keep-all; vertical-align:bottom}
+  .ins-table .r{text-align:right} .ins-narrow{min-width:0}
+  .ins-title{white-space:normal; overflow-wrap:anywhere; min-width:180px; line-height:1.5}
+  .ins-subrow td{background:var(--surface-2)} .ins-subrow td:first-child{padding-left:28px}
+  .ins-link{font:inherit; font-weight:600; background:none; border:0; padding:0; color:var(--accent-ink); cursor:pointer}
+  .ins-compare th button{font:inherit; color:inherit; background:none; border:0; padding:0; cursor:pointer; text-align:inherit}
+  .ins-row{cursor:pointer} .ins-cards{display:none}
+  .ins-card{display:block; width:100%; text-align:left; font:inherit; color:inherit; background:var(--surface); border:1px solid var(--border); border-radius:12px; padding:12px}
+  .ins-card .h{display:flex; gap:8px; align-items:baseline; font-size:14px} .ins-card .ins-title{min-width:0}
+  .ins-card dl{display:grid; grid-template-columns:1fr 1fr; gap:6px 14px; margin:10px 0 0; font-size:12.5px}
+  .ins-card dl>div{display:flex; justify-content:space-between; gap:6px; min-width:0} .ins-card dt{color:var(--muted)} .ins-card dd{margin:0; text-align:right}
+  @media (max-width:860px){
+    .ins-pc{display:none} .ins-cards{display:grid; gap:10px} .ins-sortbar{display:flex; margin-bottom:10px} .ins-sortbar select{flex:1; font:inherit; padding:8px; border-radius:9px; border:1px solid var(--border-strong); background:var(--surface); color:var(--ink)}
+    .ins-half{grid-template-columns:1fr} .ins-month{grid-template-columns:1fr 1fr} .ins-seg button{min-height:40px}
+  }
+
   /* CC 평가 스코어카드 (작업 C) */
   .sc-top{display:flex; justify-content:space-between; align-items:flex-start; gap:12px; flex-wrap:wrap; margin-bottom:14px}
   .sc-asof{font-size:13px; color:var(--muted)}

@@ -47,7 +47,7 @@ export function TrendLine({ points, gap = GAP_DAYS, h = 150, from, to }: { point
           {cur && <line x1={X(cur.date)} x2={X(cur.date)} y1="0" y2={h} stroke="var(--border-strong)" strokeWidth="1" vectorEffect="non-scaling-stroke" />}
         </svg>
         <span className="trend-y" style={{ top: Y(mx) - 15 }}>{mx.toLocaleString("en-US")}</span>
-        {mx !== mn && <span className="trend-y" style={{ top: Y(mn) - 15 }}>{mn.toLocaleString("en-US")}</span>}
+        {mx !== mn && <span className="trend-y" style={{ top: Y(mn) - 15, ...(vals[0] < vals[vals.length - 1] ? { left: "auto", right: 0 } : {}) }}>{mn.toLocaleString("en-US")}</span>}
         {cur && <><span className="trend-dot" style={{ left: `${(X(cur.date) / w) * 100}%`, top: Y(cur.value) }} />
           <span className="chart-tip" style={{ left: `${Math.min(82, Math.max(18, (X(cur.date) / w) * 100))}%` }}><b className="num">{cur.value.toLocaleString("en-US")}</b> {md(cur.date)}</span></>}
       </div>
