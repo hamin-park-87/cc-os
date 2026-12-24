@@ -8,8 +8,9 @@ import { jstDay, scrubTokens } from "./rules";
 
 export type MediaItem = ReelRaw & { mediaType: string; productType: string; timestamp: string };
 
+// strict: 중간에 실패하면 받은 데까지만 돌려주지 않고 오류로 알림 (과거분을 「다 받음」으로 잘못 기록하지 않게)
 // 게시물 목록 (최신순). since(YYYY-MM-DD) 이전 게시물이 나오면 멈춤. 스토리 제외.
-export async function listMedia(token: string, opts: { since: string; max?: number }): Promise<MediaItem[]> {
+export async function listMedia(token: string, opts: { since: string; max?: number; strict?: boolean }): Promise<MediaItem[]> {
   const max = opts.max ?? 1000;
   const out: MediaItem[] = [];
   const fields = "id,caption,media_type,media_product_type,permalink,thumbnail_url,media_url,timestamp";
@@ -33,7 +34,10 @@ export async function listMedia(token: string, opts: { since: string; max?: numb
     if (reachedOld || !next) break;
     const res = await fetch(next);
     j = await res.json().catch(() => ({}));
-    if (!res.ok || j.error) break;
+    if (!res.ok || j.error) {
+      if (opts.strict) throw new IgApiError(j.error?.message || "게시물 목록을 끝까지 받지 못함", { code: j.error?.code, type: j.error?.type });
+      break;
+    }
   }
   return out;
 }
@@ -96,10 +100,12 @@ export type AccountMonth = {
   accounts_engaged: number | null; total_interactions: number | null; follows: number | null; unfollows: number | null;
   profile_links_taps: number | null; raw: Record<string, unknown>; errors: string[];
 };
-export function monthRange(month: string) {
+/** lastDay: 그 달 중간까지만 받을 때(계약 종료일). 그날 끝(24시)까지 */
+export function monthRange(month: string, lastDay?: string) {
   const [y, mo] = month.split("-").map(Number);
   const start = Date.UTC(y, mo - 1, 1) - 9 * 3600000;          // JST 1일 0시
-  const next = Date.UTC(y, mo, 1) - 9 * 3600000;
+  let next = Date.UTC(y, mo, 1) - 9 * 3600000;
+  if (lastDay) next = Math.min(next, Date.parse(`${lastDay}T00:00:00+09:00`) + 86400000);
   const until = Math.min(next, start + 30 * 86400000);
   return { since: String(Math.floor(start / 1000)), until: String(Math.floor(until / 1000)) };
 }
@@ -109,8 +115,8 @@ export function breakdownMap(row: any): Record<string, number> {
   for (const r of (row?.total_value?.breakdowns?.[0]?.results ?? [])) if (typeof r.value === "number") out[String((r.dimension_values ?? [])[0] ?? "").toUpperCase()] = r.value;
   return out;
 }
-export async function fetchAccountMonth(token: string, igUserId: string, month: string): Promise<AccountMonth> {
-  const { since, until } = monthRange(month);
+export async function fetchAccountMonth(token: string, igUserId: string, month: string, lastDay?: string): Promise<AccountMonth> {
+  const { since, until } = monthRange(month, lastDay);
   const who = igUserId || "me";
   const raw: Record<string, unknown> = {}; const errors: string[] = [];
   // eslint-disable-next-line @typescript-eslint/no-explicit-any

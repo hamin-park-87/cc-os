@@ -3,7 +3,7 @@ import { fetchProfile, igGet } from "@/lib/ingest/meta";
 import { listMedia, fetchMediaMetrics, fetchAccountMonth, fetchAccountDay, fetchDemographics, fetchEngaged, unsupportedMetrics, type MediaMetrics } from "./insights";
 import { upsertReelsToContents, parseAudience, parseTopBreakdown } from "./sync";
 import { recordSuccess, recordFailure, classifyError } from "./health";
-import { addDays, elapsedDays, milestoneWindow, postedDay, scrubTokens } from "./rules";
+import { ARCHIVE_SINCE, addDays, elapsedDays, milestoneWindow, postedDay, scrubTokens } from "./rules";
 
 // 인사이트 수집 (매일 04:00 자동 작업). 순서:
 //  ① PR 카드와 일반 투고로 두 번 저장된 게시물 합치기 (DB 함수)
@@ -25,7 +25,6 @@ import { addDays, elapsedDays, milestoneWindow, postedDay, scrubTokens } from ".
 
 const DAY = 86400000;
 export const CONNECTED = ["active", "error", "expiring"];
-const DEFAULT_SINCE = "2026-09-01"; // 계약일이 비어 있을 때 과거분 시작일
 
 export const utcToday = () => new Date().toISOString().slice(0, 10);
 export const jstToday = () => new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10);
@@ -46,10 +45,12 @@ export type Acct = {
   creator_id: string; token: string; ig_user_id: string | null; status: string; expires_at?: string | null;
   fail_count?: number | null; last_error_at?: string | null;
   backfill_done_at?: string | null; last_periodic_at?: string | null; last_account_month?: string | null;
+  archive_since?: string | null; archive_until?: string | null; archive_date?: string | null; archive_done?: boolean | null; archive_empty?: string[] | null; archive_posts_at?: string | null; archive_last_at?: string | null;
   last_recent_at?: string | null; last_daily_at?: string | null; daily_backfill_date?: string | null; daily_backfill_done?: boolean | null; last_story_at?: string | null;
 };
 const NEW_COLS = "creator_id, token, ig_user_id, status, expires_at, fail_count, last_error_at, backfill_done_at, last_periodic_at, last_account_month";
 const V4_COLS = NEW_COLS + ", last_recent_at, last_daily_at, daily_backfill_date, daily_backfill_done, last_story_at";
+export const ARCHIVE_COLS = V4_COLS + ", archive_since, archive_until, archive_date, archive_done, archive_empty, archive_posts_at, archive_last_at";
 const OLD_COLS = "creator_id, token, ig_user_id, status, expires_at";
 
 /** 연결 계정 목록. dbReady=false면 v3 SQL 실행 전, v4Ready=false면 v4 SQL 실행 전(진행 기록 칸 없음) */
@@ -84,7 +85,7 @@ export async function writeMetrics(admin: SupabaseClient, contentId: string, cap
   for (const [k, v] of vals) row[k] = v;
   const { error } = await admin.from("content_metric_snapshots").upsert(row, { onConflict: "content_id,captured_at" });
   if (!error) return true;
-  if (extra.is_late) { errors.push(`지표 저장: ${error.message}`); return false; } // 늦음 표시를 못 남기면 저장하지 않음
+  if (extra.is_late || extra.source) { errors.push(`지표 저장: ${error.message}`); return false; } // 늦음·과거분 표시를 못 남기면 저장하지 않음
   const old: Record<string, unknown> = { content_id: contentId, captured_at: capturedAt };
   for (const k of OLD_METRIC_COLS) if (row[k] != null) old[k] = row[k];
   const r2 = await admin.from("content_metric_snapshots").upsert(old, { onConflict: "content_id,captured_at" });
@@ -144,7 +145,7 @@ export async function collectRecent(admin: SupabaseClient, a: Acct, deadline: nu
 
 // ── ④ 계정 일별 지표 ──
 /** 하루치 받아 저장. 받은 값이 하나도 없으면 저장하지 않고 empty=true */
-async function collectDay(admin: SupabaseClient, a: Acct, date: string): Promise<{ empty: boolean; errors: string[]; dbError?: string }> {
+export async function collectDay(admin: SupabaseClient, a: Acct, date: string): Promise<{ empty: boolean; errors: string[]; dbError?: string }> {
   const { v, errors } = await fetchAccountDay(a.token, a.ig_user_id ?? "", date);
   const vals = Object.fromEntries(Object.entries(v).filter(([, x]) => x != null));
   if (!Object.keys(vals).length) return { empty: true, errors };
@@ -170,7 +171,7 @@ export async function backfillDaily(admin: SupabaseClient, a: Acct, deadline: nu
   const errors = new Set<string>();
   while (true) {
     date = addDays(date, -1);
-    if (date < DEFAULT_SINCE || empty >= EMPTY_STOP) { done = true; break; }
+    if (date < ARCHIVE_SINCE || empty >= EMPTY_STOP) { done = true; break; }
     if (Date.now() > deadline) break;
     const r = await collectDay(admin, a, date);
     r.errors.forEach((e) => errors.add(e));
@@ -283,7 +284,7 @@ export async function collectMonthly(admin: SupabaseClient, a: Acct, month = pre
 // ── ⑦ 과거분 채우기 (CC 1명): 계약일 이후 게시물 중 아직 도달(reach) 지표가 없는 것만 ──
 export async function backfillCreator(admin: SupabaseClient, a: Acct, deadline: number) {
   const { data: cr } = await admin.from("creators").select("contract_date").eq("id", a.creator_id).maybeSingle();
-  const since = (cr?.contract_date as string | null)?.slice(0, 10) || DEFAULT_SINCE;
+  const since = (cr?.contract_date as string | null)?.slice(0, 10) || ARCHIVE_SINCE;
   const media = await listMedia(a.token, { since });
   const errors: string[] = [];
   const idByMedia = await upsertReelsToContents(admin, a.creator_id, media, errors);
@@ -404,10 +405,11 @@ export async function runDaily(admin: SupabaseClient, deadline: number) {
     ? !a.last_periodic_at || Date.parse(a.last_periodic_at) < periodStart
     : [1, 16].includes(+jstToday().slice(8, 10))), // SQL 전: 날짜로만 판단
   (a) => collectPeriodic(admin, a, { deadline, skip: got.get(a.creator_id) }));
-  // 과거분: 남은 시간 동안
-  if (dbReady) await step("backfill", live.filter((x) => !x.backfill_done_at), (a) => backfillCreator(admin, a, deadline), 20000);
-  if (v4Ready) await step("dailyBackfill", live.filter((x) => !x.daily_backfill_done), (a) => backfillDaily(admin, a, deadline), 10000);
+  // 과거분: 남은 시간 동안, CC마다 나눠서. 6/1까지의 아카이빙은 이 작업이 끝난 뒤 별도 자동 작업(./archive.ts)이 함
+  if (dbReady) await step("backfill", live.filter((x) => !x.backfill_done_at), (a) => backfillCreator(admin, a, Math.min(deadline, Date.now() + 60_000)), 20000);
+  if (v4Ready) await step("dailyBackfill", live.filter((x) => !x.daily_backfill_done), (a) => backfillDaily(admin, a, Math.min(deadline, Date.now() + 30_000)), 10000);
 
+  log.rateLimited = stopAll; // 한도에 걸린 날은 과거분 작업도 쉼
   log.unsupportedMetrics = unsupportedMetrics();
   log.seconds = Math.round((Date.now() - startedAt.getTime()) / 1000);
   if (run?.data) {

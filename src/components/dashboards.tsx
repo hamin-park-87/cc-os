@@ -13,6 +13,7 @@ import { UNIT_PRICE, ALL_BRANDS, BRAND_COLOR, accounts as ACCOUNTS } from "@/lib
 import { supabaseConfigured, getSupabase } from "@/lib/supabase/client";
 import { saveCreator, deleteCreator, patchCreator, setCreatorDormant, saveDeal, deleteDeal, setDealStep, setAssignment, createDealContent, saveBrand, deleteBrand, getBrandProducts, addBrandProduct, deleteBrandProduct, getProductAssignments, setProductAssignment, getSecondaryRequests, createSecondaryRequest, setSecondaryStatus, setSecondaryAdCode, setCreatorConsent, tagContentBrand, getAccounts, type AccountRow, setBrandMonthly, createPlannedContent, updateContentSchedule, updateDealSchedule, deleteContent, uploadAttachment, patchContentFields, getOrientSheets, addOrientSheet, deleteOrientSheet, translateOrientSheet, translateAllOrientSheets, bulkShip, getAccountSeries, getAudience, exportDealsXlsx, getDealShareUrl, logManualDealStep, autoAdvanceDealStep, setDealDropped } from "@/lib/data/writes";
 import { audienceFromRow, type AudienceView } from "@/lib/ig/sync";
+import type { ArchiveProgress } from "@/lib/ig/archive";
 import { splitSegments, type FollowerPoint } from "@/lib/ig/rules";
 import { DEAL_STEP, type StepTrigger } from "@/lib/deals/step";
 import type { SecondaryReq, SecondaryScope, OrientSheet, Client } from "@/lib/types";
@@ -1292,6 +1293,25 @@ function ConnTable({ creators }: { creators: Creator[] }) {
 // 수집 상세 (연동 상태 화면 「⋯」): 종류별 마지막 수집일 + 일별 지표를 며칠 전까지 받을 수 있는지 시험
 function CollectModal({ creator: c, det, v4Ready, onClose }: { creator: Creator; det?: IgAcctDetail; v4Ready: boolean; onClose: () => void }) {
   const [busy, setBusy] = useState(false);
+  const [arc, setArc] = useState<ArchiveProgress | null>(null);
+  const [filling, setFilling] = useState(false);
+  const loadArc = useCallback(async () => {
+    const res = await discFetch(`/api/ig/archive?creatorId=${c.id}`);
+    const j = await res.json().catch(() => ({}));
+    setArc(res.ok ? j.progress : null);
+  }, [c.id]);
+  useEffect(() => { loadArc().catch(() => setArc(null)); }, [loadArc]);
+  // 과거분 이어서 받기: 한 번에 최대 4분. 남으면 다시 눌러 이어 받음 (자동으로도 매일 조금씩 받음)
+  async function fillArchive() {
+    setFilling(true);
+    try {
+      const res = await discFetch("/api/ig/archive", { method: "POST", body: JSON.stringify({ creatorId: c.id }) });
+      const j = await res.json().catch(() => ({}));
+      if (!res.ok) alert(T(j.error || String(res.status)));
+      await loadArc();
+    } catch (e) { alert((e as Error).message); }
+    setFilling(false);
+  }
   const [probe, setProbe] = useState<{ daysAgo: number; date: string; got: string[]; errors: string[] }[] | null>(null);
   const latest = [det?.last_recent_at, det?.last_periodic_at].filter(Boolean).sort().at(-1);
   const rows: [string, string | null, string][] = [
@@ -1318,12 +1338,31 @@ function CollectModal({ creator: c, det, v4Ready, onClose }: { creator: Creator;
         <td className="num" style={{ padding: "9px 8px", whiteSpace: "nowrap" }}>{v ?? "—"}</td>
         <td style={{ padding: "9px 0", color: "var(--muted)", fontSize: 12, wordBreak: "break-word" }}>{note}</td></tr>))}
     </tbody></table>
+    <ArchiveStatus p={arc} busy={filling} onFill={fillArchive} />
     {probe && <div style={{ marginTop: 14, fontSize: 12.5 }}>
       <b>{T("시험 결과 (저장하지 않음)")}</b>
       {probe.map((p) => (<div key={p.daysAgo} style={{ padding: "4px 0", color: p.got.length ? "var(--ink)" : "var(--faint)", wordBreak: "break-word" }}>
         <span className="num">{p.date}</span> ({p.daysAgo}{T("일 전")}) — {p.got.length ? p.got.join(", ") : p.errors[0] ? `${T("실패")}: ${p.errors[0].slice(0, 140)}` : T("값 없음")}</div>))}
     </div>}
   </Modal>);
+}
+
+/** 과거 데이터(6/1~)를 며칠까지 받았는지 */
+function ArchiveStatus({ p, busy, onFill }: { p: ArchiveProgress | null; busy: boolean; onFill: () => void }) {
+  if (!p) return null;
+  const why = p.state === "not_ready" ? "DB 준비 필요: supabase/insights_archive.sql 실행 전에는 과거 데이터를 받지 않습니다."
+    : p.state === "no_link" ? "받을 수 없음: 인스타 연동이 없습니다." : p.state === "no_end" ? "받을 수 없음: 계약 종료일이 비어 있습니다." : null;
+  return (<div style={{ marginTop: 14, fontSize: 12.5, display: "grid", gap: 6 }}>
+    <div style={{ display: "flex", alignItems: "center", gap: 10 }}><b>{T("과거 데이터")}</b>
+      {!why && <span className={`pill ${p.done ? "p-ok" : "p-plan"}`}><span className="d" />{T(p.done ? "완료" : "진행 중")}</span>}
+      {!why && <button className="btn sm" style={{ marginLeft: "auto" }} disabled={busy} onClick={onFill}>{busy ? T("받는 중… (최대 4분)") : T(p.done ? "빈 날 다시 확인" : "이어서 받기")}</button>}</div>
+    {why ? <span style={{ color: "var(--muted)" }}>{T(why)}</span> : <>
+      <span>{T("범위")} <span className="num">{p.since} ~ {p.until ?? T("현재")}</span>{p.until ? ` (${T("계약 종료일")})` : ""} · {T("이보다 앞은 받을 수 없음")}</span>
+      <span>{T("일별")}: {p.reached ? <><span className="num">{p.reached}</span>{T("까지 거슬러 받음")}</> : T("아직 없음")} · {T("남은 날짜")} <b className="num">{p.left}</b>{T("일")}{p.empty ? <> · {T("값이 없는 날")} <span className="num">{p.empty}</span>{T("일")}</> : null}</span>
+      <span>{T("게시물")}: {T(p.posts ? "완료" : "진행 중")} · {T("월간")}: {p.monthsLeft?.length ? `${T("남은 달")} ${p.monthsLeft.join(", ")}` : T("완료")}</span>
+      {!!p.check?.length && <span style={{ color: "var(--warning)" }}>{T("확인 필요 (모든 값이 0인 날이 7일 이상)")}: {p.check.map(([a, b]) => `${a}~${b}`).join(", ")}</span>}
+    </>}
+  </div>);
 }
 
 // 스크린샷 예비 수단 — 운영진 화면: 입력 대기(업로드됨) / 미제출(건너뜀·기한 지남) / 요청 중

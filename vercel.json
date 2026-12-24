@@ -1,6 +1,7 @@
 {
   "crons": [
     { "path": "/api/ig/cron", "schedule": "0 19 * * *" },
+    { "path": "/api/ig/archive-cron", "schedule": "20 20 * * *" },
     { "path": "/api/ig/maintain", "schedule": "0 18 * * *" },
     { "path": "/api/reminders/run", "schedule": "0 0 * * 1" },
     { "path": "/api/pr-inbox/digest", "schedule": "0 0 * * *" },
