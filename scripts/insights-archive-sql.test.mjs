@@ -71,3 +71,11 @@ test("SQL: 월 마감 기록은 운영진만 보고, 화면에서는 아무도 �
   await db.exec("set role anon"); await assert.rejects(rows("select * from creator_month_closings"), /permission denied/); await db.exec("reset role");
   assert.deepEqual(await rows("select id, public from storage.buckets"), [{ id: "insight-thumbs", public: false }]);
 });
+test("SQL: 데이터 받기 기록은 운영진만 보고, 화면에서는 아무도 쓰거나 지울 수 없음", { skip }, async () => {
+  const put = () => db.query("insert into insight_exports (user_id, creator_ids, creator_names, date_from, date_to) values ($1, array[$1::uuid], array['a'], '2026-06-01', '2026-06-30')", [uid(1)]);
+  await put();
+  await db.exec("set role authenticated"); assert.equal((await rows("select * from insight_exports")).length, 0);
+  await db.exec("set test.role = 'admin'"); assert.equal((await rows("select * from insight_exports")).length, 1);
+  await assert.rejects(put(), /permission denied/); await assert.rejects(db.exec("delete from insight_exports"), /permission denied/);
+  await db.exec("reset role"); await db.exec("reset test.role");
+});

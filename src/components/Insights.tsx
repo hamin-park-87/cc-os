@@ -12,6 +12,7 @@ import { GenderSplit, GeoList } from "./Audience";
 import { Bars, TrendLine } from "./charts";
 import { ContentArchive } from "./ContentArchive";
 import { CreatorStateBadge } from "./CreatorStateBadge";
+import { ExportButton } from "./InsightExport";
 import { HiddenToggle, hiddenSuffix } from "./HiddenToggle";
 
 const PERIOD: [PeriodKey, string][] = [["7d", "최근 7일"], ["30d", "최근 30일"], ["this_month", "이번 달"], ["last_month", "지난달"], ["all", "전체 기간(6월~)"]];
@@ -86,6 +87,7 @@ export function Insights({ creators, contents = [], onNav, viewer = false }: { c
       <span className="ins-seg">{PERIOD.map(([k, l]) => <button key={k} type="button" className={period === k ? "on" : ""} aria-pressed={period === k} onClick={() => setPeriod(k)}>{T(l)}</button>)}</span>
       <HiddenToggle n={all.filter((x) => isHiddenCreator(x)).length} on={showHidden} onChange={setShowHidden} />
       {tab === "cc" && c && isHiddenCreator(c) && <CreatorStateBadge c={c} small />}
+      {!viewer && <ExportButton creators={all} current={id} />}
     </div>
     {tab === "all" ? <Compare creators={all} ids={new Set(list.map((x) => x.id))} period={period} onPick={(x) => { setId(x); setTab("cc"); window.scrollTo({ top: 0 }); }} />
       : !c ? <div className="note">{T("크리에이터가 없어요.")}</div>

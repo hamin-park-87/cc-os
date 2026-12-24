@@ -85,3 +85,25 @@ language plpgsql set search_path = public as $$
 begin raise exception '월 마감 기록은 바꾸거나 지울 수 없습니다.' using errcode = 'P0001'; end $$;
 create or replace trigger closings_no_change before update or delete on public.creator_month_closings for each row execute function public.ccos_block_closing_change();
 create or replace trigger closings_no_empty before truncate on public.creator_month_closings for each statement execute function public.ccos_block_closing_change();
+
+-- ── 5) 데이터 받기 기록: 누가 언제 누구의 데이터를 받았는지 (서버만 저장. 저장하지 못하면 파일도 주지 않음) ──
+create table if not exists public.insight_exports (
+  id              uuid primary key default gen_random_uuid(),
+  created_at      timestamptz not null default now(),
+  user_id         uuid not null,     -- 받은 운영진 계정 (계정이 지워져도 기록은 남음)
+  creator_ids     uuid[] not null,
+  creator_names   text[] not null,
+  date_from       date not null,
+  date_to         date not null,
+  include_clients boolean not null default false
+);
+alter table public.insight_exports enable row level security;
+do $$ begin
+  if not exists (select 1 from pg_policies where schemaname = 'public' and tablename = 'insight_exports' and policyname = 'ie_admin_read') then
+    create policy ie_admin_read on public.insight_exports for select to authenticated using (public.is_admin());
+  end if;
+end $$;
+revoke all on public.insight_exports from anon, authenticated;
+grant select on public.insight_exports to authenticated;
+
+notify pgrst, 'reload schema'; -- 새 표·칸을 사이트가 바로 알아보게 함
