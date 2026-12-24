@@ -7,10 +7,11 @@ import { ContentArchive } from "./ContentArchive";
 import { TrendLine, MiniSpark, Bars } from "./charts";
 import { GenderSplit, GeoList } from "./Audience";
 import { Insights, AutoSummary } from "./Insights";
+import { FeedbackView } from "./Feedback";
 import { fmt, kfmt, yen, engRate, monthOf, contentMonth, registerCreatorCodes, withCode, creatorCode, localDT, canonicalIgUrl } from "@/lib/format";
 import { UNIT_PRICE, ALL_BRANDS, BRAND_COLOR, accounts as ACCOUNTS } from "@/lib/data/seed";
 import { supabaseConfigured, getSupabase } from "@/lib/supabase/client";
-import { saveCreator, deleteCreator, patchCreator, setCreatorDormant, saveDeal, deleteDeal, setDealStep, setAssignment, createDealContent, saveBrand, deleteBrand, getBrandProducts, addBrandProduct, deleteBrandProduct, getProductAssignments, setProductAssignment, getSecondaryRequests, createSecondaryRequest, setSecondaryStatus, setSecondaryAdCode, setCreatorConsent, tagContentBrand, getAccounts, type AccountRow, setBrandMonthly, createPlannedContent, updateContentSchedule, updateDealSchedule, deleteContent, uploadAttachment, patchContentFields, getOrientSheets, addOrientSheet, deleteOrientSheet, translateOrientSheet, translateAllOrientSheets, getFeedback, getFeedbackFull, saveFeedback, type FeedbackAttachment, bulkShip, getAccountSeries, getAudience, exportDealsXlsx, getDealShareUrl, logManualDealStep, autoAdvanceDealStep, setDealDropped } from "@/lib/data/writes";
+import { saveCreator, deleteCreator, patchCreator, setCreatorDormant, saveDeal, deleteDeal, setDealStep, setAssignment, createDealContent, saveBrand, deleteBrand, getBrandProducts, addBrandProduct, deleteBrandProduct, getProductAssignments, setProductAssignment, getSecondaryRequests, createSecondaryRequest, setSecondaryStatus, setSecondaryAdCode, setCreatorConsent, tagContentBrand, getAccounts, type AccountRow, setBrandMonthly, createPlannedContent, updateContentSchedule, updateDealSchedule, deleteContent, uploadAttachment, patchContentFields, getOrientSheets, addOrientSheet, deleteOrientSheet, translateOrientSheet, translateAllOrientSheets, bulkShip, getAccountSeries, getAudience, exportDealsXlsx, getDealShareUrl, logManualDealStep, autoAdvanceDealStep, setDealDropped } from "@/lib/data/writes";
 import { audienceFromRow, type AudienceView } from "@/lib/ig/sync";
 import { splitSegments, type FollowerPoint } from "@/lib/ig/rules";
 import { DEAL_STEP, type StepTrigger } from "@/lib/deals/step";
@@ -221,7 +222,7 @@ export function AdminView({ pane, d, month, email, onNav, contractAlerts }: { pa
   if (pane === "a-payroll") return <PayrollView d={dNM} month={month} />;
   if (pane === "a-cost") return <CostTable creators={dNM.creators} />;
   if (pane === "a-insights") return <Insights creators={dNM.creators} contents={d.contents} onNav={onNav} />;
-  if (pane === "a-feedback") return <FeedbackView d={d} month={month} />;
+  if (pane === "a-feedback") return <FeedbackView creators={d.creators} contents={d.contents} month={month} />;
   if (pane === "a-score") return <ScorecardView d={d} />;
   if (pane === "a-accounts") return <AccountsTable creators={dNM.creators} brands={d.brands} email={email} />;
   if (pane === "a-archive") return <ContentArchive contents={d.contents} hiddenCreators={new Map(d.creators.flatMap((c) => { const r = hideReason(c); return r ? [[c.name, r] as [string, string]] : []; }))} strategicBrands={d.brands.map((b) => b.name)} tagBrands={d.brands.length ? d.brands.map((b) => b.name) : ALL_BRANDS} onTag={(c, bn) => tagContentBrand(c.id, bn, d.brands)} />;
@@ -4062,92 +4063,6 @@ function CreatorSettlement({ d, me, secReqs }: { d: Bundle; me: string; secReqs:
   </>);
 }
 
-/* CC 피드백 — 인사이트 + 참조자료(오리엔) 대조하며 피드백 작성 (REQ-005) */
-function FeedbackView({ d, month }: { d: Bundle; month: string }) {
-  // 선택한 월 기준으로 종료·휴면 CC 숨김 (계약종료는 종료한 달까지 보임). 선택 중인 CC는 「(종료)」를 붙여 남김
-  const [showHidden, setShowHidden] = useState(false);
-  const allActives = [...d.creators].filter((c) => c.status === "active").sort(cmpCreatorByCode);
-  const [name, setName] = useState(() => (allActives.find((c) => !isHiddenCreator(c, month)) ?? allActives[0])?.name ?? "");
-  const hiddenN = allActives.filter((c) => isHiddenCreator(c, month)).length;
-  const actives = showHidden ? allActives : allActives.filter((c) => !isHiddenCreator(c, month) || c.name === name);
-  const [body, setBody] = useState("");
-  const [atts, setAtts] = useState<FeedbackAttachment[]>([]);
-  const [upBusy, setUpBusy] = useState(false);
-  const [orient, setOrient] = useState<OrientSheet[]>([]);
-  const [busy, setBusy] = useState(false); const [saved, setSaved] = useState(false);
-  useEffect(() => { getFeedbackFull(name, month, d.creators).then((r) => { setBody(r.body); setAtts(r.attachments); }).catch(() => { setBody(""); setAtts([]); }); setSaved(false); }, [name, month, d.creators]);
-  useEffect(() => { getOrientSheets().then(setOrient).catch(() => setOrient([])); }, []);
-  const cr = d.creators.find((c) => c.name === name);
-  const mine = d.contents.filter((c) => c.creatorName === name);
-  const ups = mine.filter((c) => c.status === "uploaded" && c.views > 0);
-  const avgEng = ups.length ? (ups.reduce((s, c) => s + parseFloat(engRate(c)), 0) / ups.length).toFixed(1) : "—";
-  const totViews = ups.reduce((s, c) => s + c.views, 0);
-  const orientM = orient.filter((o) => o.yearMonth === month);
-  async function save(nextAtts?: FeedbackAttachment[]) { setBusy(true); try { await saveFeedback(name, month, body, d.creators, nextAtts ?? atts); setSaved(true); setTimeout(() => setSaved(false), 1600); } catch (e) { alert(T("저장 실패: ") + (e as Error).message); } setBusy(false); }
-  async function addCapture(file: File) {
-    setUpBusy(true);
-    try { const url = await uploadAttachment(file, "feedback"); const next = [...atts, { url, name: file.name }]; setAtts(next); await save(next); }
-    catch (e) { alert(T("업로드 실패: ") + (e as Error).message); }
-    setUpBusy(false);
-  }
-  async function removeCapture(i: number) { const next = atts.filter((_, idx) => idx !== i); setAtts(next); await save(next); }
-  const stIn = { fontFamily: "var(--body)", fontSize: 13, padding: "8px 11px", borderRadius: 9, border: "1px solid var(--border-strong)", background: "var(--surface)", color: "var(--ink)" } as const;
-  return (<>
-    <div className="filterbar">
-      <select value={name} onChange={(e) => setName(e.target.value)}>{actives.map((c) => <option key={c.id} value={c.name}>{withCode(c.name)} · {c.handle}{hiddenSuffix(c, month)}</option>)}</select>
-      <HiddenToggle n={hiddenN} on={showHidden} onChange={setShowHidden} />
-      {cr && isHiddenCreator(cr, month) && <CreatorStateBadge c={cr} small />}
-      <span className="count">{month.slice(0, 4)}. {+month.slice(5)}{T("월")}</span>
-    </div>
-    <div className="grid-kpi" style={{ marginBottom: 16 }}>
-      <Kpi lab={T("팔로워")} val={fmt(cr?.followers ?? 0)} />
-      <Kpi lab={T("평균 참여율")} val={avgEng} unit={avgEng === "—" ? "" : "%"} />
-      <Kpi lab={T("총 조회수")} val={ups.length ? fmt(totViews) : "—"} />
-      <Kpi lab={T("업로드")} val={mine.filter((c) => c.status === "uploaded").length} unit={T("건")} />
-    </div>
-    <div className="two">
-      <div>
-        <div className="sec-h" style={{ marginTop: 0 }}><h2>{T("인사이트 · 작업물")}</h2><span className="hint">{withCode(name)}</span></div>
-        <ContentArchive contents={mine} showCreator={false} showBrand={false} compact limit={6} />
-      </div>
-      <div>
-        <div className="sec-h" style={{ marginTop: 0 }}><h2>{T("참조자료")}</h2><span className="hint">{T("이번 달 오리엔시트")}</span></div>
-        {!orientM.length ? <div className="placeholder" style={{ padding: 20 }}>{T("등록된 오리엔시트가 없어요.")}</div> :
-          <div style={{ display: "flex", flexDirection: "column", gap: 8, marginBottom: 16 }}>
-            {orientM.map((o) => (
-              <div key={o.id} className="card pad" style={{ padding: 12 }}>
-                <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-                  <span className="chip"><span className="sw" style={{ background: BRAND_COLOR[o.brandName] ?? "var(--surface-3)" }} />{o.brandName}</span>
-                  <b style={{ fontSize: 13 }}>{o.title}</b>
-                  {o.fileUrl && <a className="btn sm" href={o.fileUrl} target="_blank" rel="noreferrer" style={{ marginLeft: "auto" }}>⬇ {T("파일")}</a>}
-                </div>
-                {o.description && <div style={{ marginTop: 6, fontSize: 12, color: "var(--muted)", whiteSpace: "pre-wrap" }}>{o.description}</div>}
-              </div>
-            ))}
-          </div>}
-        <div className="sec-h" style={{ marginTop: 0 }}><h2>✍ {T("피드백")}</h2></div>
-        <textarea style={{ ...stIn, width: "100%", minHeight: 160, resize: "vertical" }} placeholder={T("인사이트·참조자료를 보고 크리에이터에게 전달할 피드백을 작성하세요.")} value={body} onChange={(e) => { setBody(e.target.value); setSaved(false); }} />
-        <div style={{ marginTop: 10 }}>
-          <div style={{ fontSize: 12, fontWeight: 600, color: "var(--muted)", marginBottom: 6 }}>📎 {T("인사이트 캡쳐 · 참고 이미지")}</div>
-          {atts.length > 0 && <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 8 }}>
-            {atts.map((a, i) => (
-              <div key={i} style={{ position: "relative", width: 84, height: 84, borderRadius: 9, overflow: "hidden", border: "1px solid var(--border)" }}>
-                <a href={a.url} target="_blank" rel="noreferrer"><img src={a.url} alt={a.name} style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }} /></a>
-                <button onClick={() => removeCapture(i)} title={T("삭제")} style={{ position: "absolute", top: 2, right: 2, width: 18, height: 18, borderRadius: 9, border: 0, background: "rgba(0,0,0,.6)", color: "#fff", fontSize: 11, cursor: "pointer", lineHeight: 1 }}>✕</button>
-              </div>
-            ))}
-          </div>}
-          <label className="btn sm" style={{ cursor: "pointer" }}>{upBusy ? T("업로드 중…") : "+ " + T("캡쳐 업로드")}
-            <input type="file" accept="image/*" style={{ display: "none" }} disabled={upBusy} onChange={(e) => { const f = e.target.files?.[0]; if (f) addCapture(f); e.currentTarget.value = ""; }} /></label>
-        </div>
-        <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 8 }}>
-          <button className="btn acc" disabled={busy} onClick={() => save()}>{saved ? "✓ " + T("저장됨") : busy ? T("저장 중…") : T("피드백 저장")}</button>
-        </div>
-      </div>
-    </div>
-  </>);
-}
-
 /* 크리에이터 관리 + 이번 달 할일 슬랙 리마인드 (관리자) */
 function RosterView({ d, month }: { d: Bundle; month: string }) {
   const [busy, setBusy] = useState(false);
@@ -4372,7 +4287,8 @@ type AhDeal = { id: string; prNo: string | null; title: string; client: string |
 type AhContent = { id: string; caption: string; permalink: string | null; thumbnailUrl: string | null; publishedAt: string | null; views: number | null; likes: number | null; comments: number | null; saved: number | null; shares: number | null; reach: number | null };
 type AhMedia = { connected: boolean; name: string; handle: string | null; kpi: { followers: number | null; impressions: number | null; reach: number | null; newFollowers: number | null; contentCount: number }; followerSeries: { date: string; followers: number }[]; weeklyGrowth: { week: string; delta: number; pct: number }[]; audience: AudienceView; contents: AhContent[] };
 const ahNf = (n?: number | null) => n == null ? "—" : n >= 1000000 ? (n / 1000000).toFixed(1).replace(/\.0$/, "") + "M" : n >= 1000 ? (n / 1000).toFixed(1).replace(/\.0$/, "") + "K" : String(n);
-export function AhChannelView({ pane, month = defaultMonth(), onNav }: { pane: string; session?: { email: string; scope: string }; month?: string; onNav?: (p: string) => void }) {
+// viewerCreators: 인사이트 열람 권한이 있을 때만 받는 CC 목록 (요청서 ⑧). 없으면 기존 ah!channel 화면뿐
+export function AhChannelView({ pane, month = defaultMonth(), onNav, viewerCreators }: { viewerCreators?: Creator[] | null; pane: string; session?: { email: string; scope: string }; month?: string; onNav?: (p: string) => void }) {
   const [deals, setDeals] = useState<AhDeal[] | null>(null);
   const [media, setMedia] = useState<AhMedia | null>(null);
   const [reg, setReg] = useState(false);
@@ -4388,6 +4304,11 @@ export function AhChannelView({ pane, month = defaultMonth(), onNav }: { pane: s
     catch { /* noop */ }
   }
   useEffect(() => { load(); loadMedia(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, []);
+
+  if (viewerCreators && (pane === "ah-insights" || pane === "ah-feedback")) {
+    registerCreatorCodes(viewerCreators);
+    return pane === "ah-insights" ? <Insights creators={viewerCreators} viewer /> : <FeedbackView creators={viewerCreators} month={month} viewer />;
+  }
 
   // 미디어(IG) 홈
   if (pane === "ah-dash") {

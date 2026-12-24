@@ -8,7 +8,7 @@ import type { Period, RawAudience, RawCreator, RawEngaged, RawMonth, RawPost, St
 type Row = Record<string, unknown>;
 type Res = PromiseLike<{ data: unknown; error: { message: string } | null }>;
 /** 1,000줄 제한 없이 끝까지 읽기 */
-async function pages(make: (from: number, to: number) => Res): Promise<{ rows: Row[]; error: string | null }> {
+export async function pages(make: (from: number, to: number) => Res): Promise<{ rows: Row[]; error: string | null }> {
   const rows: Row[] = [];
   for (let from = 0; ; from += 1000) {
     const { data, error } = await make(from, from + 999);
@@ -66,7 +66,7 @@ export async function loadRaw(admin: SupabaseClient, period: Period, creatorId?:
       daily: (D.get(id) ?? []).map((r) => ({ date: String(r.date).slice(0, 10), follows: r.follows as number | null, unfollows: r.unfollows as number | null })),
       months: (F.get(id) ?? []).filter((r) => r.metrics_month).map((r) => ({ ...r, month: String(r.metrics_month) }) as unknown as RawMonth),
       posts: (P.get(id) ?? []).map((r): RawPost => ({ id: String(r.id), kind: String(r.kind), brand: r.brand_id ? brand.get(r.brand_id) ?? null : null, title: String(r.product || "—"), permalink: (r.permalink as string) || null, thumb: (r.thumbnail_url as string) || null, day: postedDay(r), m: metrics.get(String(r.id)) ?? {} })),
-      audience, engaged, stories: (st?.data ?? []).map((s) => ({ ...s, id: s.story_id, postedAt: s.posted_at }) as StoryView),
+      audience, engaged, stories: (st?.data ?? []).map((s) => ({ id: s.story_id, postedAt: s.posted_at, insufficient: s.insufficient, views: s.views, reach: s.reach, shares: s.shares, profile_visits: s.profile_visits, follows: s.follows, tap_forward: s.tap_forward, tap_back: s.tap_back, tap_exit: s.tap_exit, swipe_forward: s.swipe_forward }) as StoryView),
     };
   });
 }

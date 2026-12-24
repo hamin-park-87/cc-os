@@ -89,7 +89,7 @@ test("자동 요약은 선택한 기간의 값으로만 만듦", () => {
 // ── 권한: CC·브랜드 계정으로 직접 불러도 다른 CC 데이터가 나오지 않음 ──
 const realFetch = globalThis.fetch;
 afterEach(() => { globalThis.fetch = realFetch; });
-test("운영진이 아니면 새 API는 403, 로그인하지 않으면 401 (데이터를 읽지 않음)", async () => {
+test("운영진·열람자가 아니면 새 API는 403, 로그인하지 않으면 401 (데이터를 읽지 않음)", async () => {
   process.env.NEXT_PUBLIC_SUPABASE_URL = "http://fake.local"; process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY = "anon"; process.env.SUPABASE_SERVICE_ROLE_KEY = "svc";
   const { GET } = await import("../src/app/api/insights/route.ts");
   const req = (auth) => ({ url: "http://x/api/insights?view=creator&creatorId=c1&period=7d", headers: new Headers(auth ? { authorization: "Bearer t" } : {}) });
@@ -98,7 +98,7 @@ test("운영진이 아니면 새 API는 403, 로그인하지 않으면 401 (데�
     globalThis.fetch = async (u) => { urls.push(String(u)); return new Response(JSON.stringify(String(u).includes("/auth/") ? { id: "u1", aud: "authenticated", email: "x" } : { role, status }), { status: 200, headers: { "content-type": "application/json" } }); };
     const res = await GET(req(true)); const body = await res.json();
     assert.equal(res.status, want, role); assert.deepEqual(Object.keys(body), ["error"]);
-    assert.ok(urls.every((u) => u.includes("/auth/") || u.includes("/profiles")), "다른 표를 읽음: " + urls);
+    assert.ok(urls.every((u) => u.includes("/auth/") || u.includes("/profiles") || u.includes("/insight_viewers")), "다른 표를 읽음: " + urls);
   }
   assert.equal((await GET(req(false))).status, 401);
 });

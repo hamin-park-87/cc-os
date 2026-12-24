@@ -126,4 +126,5 @@ export const accounts: Account[] = [
   { email: "pr@naming.jp", role: "brand", scope: "naming", status: "pending", lastLogin: null },
   { email: "hina.creator@gmail.com", role: "creator", scope: "hina", status: "active", lastLogin: "2026-08-19" },
   { email: "merumi.official@gmail.com", role: "creator", scope: "merumi", status: "pending", lastLogin: null },
+  { email: "editor", role: "ahchannel", scope: "ah!channel", status: "active", lastLogin: null }, // 예시: 인사이트 열람 권한이 있는 ah!channel 계정
 ];

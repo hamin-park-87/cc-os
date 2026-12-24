@@ -1,10 +1,11 @@
 "use client";
-// 크리에이터 인사이트 (운영진 전용, 요청서 ⑦-3). 숫자는 서버(/api/insights)가 계산해서 보냄 — 여기서는 보여 주기만 함.
-import { useCallback, useEffect, useMemo, useState } from "react";
+// 크리에이터 인사이트 (운영진 + 인사이트 열람자, 요청서 ⑦-3·⑧). 숫자는 서버(/api/insights)가 계산해서 보냄 — 여기서는 보여 주기만 함.
+import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import type { Content, Creator } from "@/lib/types";
 import { buildCreator, compareRow, periodRange, type CompareRow, type Period, type CreatorInsight, type MonthView, type PeriodKey, type PostStats, type PostView, type SummaryItem } from "@/lib/insights/calc";
 import { fmt, localDT, withCode } from "@/lib/format";
 import { isHiddenCreator } from "@/lib/creatorState";
+import { useViewerContents } from "@/lib/insightViewer/client";
 import { getSupabase, supabaseConfigured } from "@/lib/supabase/client";
 import { getLang, T } from "@/lib/i18n";
 import { GenderSplit, GeoList } from "./Audience";
@@ -54,9 +55,12 @@ function useInsight(q: { view: "creator" | "compare"; period: PeriodKey; id?: st
 
 // 값이 없을 때: 연결이 끊긴 CC면 「연결 필요」, 아니면 「—」
 const Val = ({ v, on = true }: { v: string | null; on?: boolean }) => (v != null ? <>{v}</> : <span className="ins-none">{on ? "—" : T("연결 필요")}</span>);
-const NeedConnect = () => <div className="note">{T("연결 필요")} — {T("인스타 연결이 끊겨 공개 데이터(팔로워·게시물·좋아요·댓글)만 보여요. 「연동 상태」에서 다시 연결해 주세요.")}</div>;
+// 열람자는 「연동 상태」 화면에 갈 수 없으므로 그 안내를 뺌
+const ViewerMode = createContext(false);
+const NeedConnect = () => <div className="note">{T("연결 필요")} — {T(useContext(ViewerMode) ? "인스타 연결이 끊겨 공개 데이터(팔로워·게시물·좋아요·댓글)만 보여요." : "인스타 연결이 끊겨 공개 데이터(팔로워·게시물·좋아요·댓글)만 보여요. 「연동 상태」에서 다시 연결해 주세요.")}</div>;
 
-export function Insights({ creators, contents, onNav }: { creators: Creator[]; contents: Content[]; onNav?: (pane: string) => void }) {
+/** viewer: 인사이트 열람자. 게시물을 전용 API에서 CC별로 받음 */
+export function Insights({ creators, contents = [], onNav, viewer = false }: { creators: Creator[]; contents?: Content[]; onNav?: (pane: string) => void; viewer?: boolean }) {
   const [tab, setTab] = useState<"cc" | "all">("cc");
   const [period, setPeriod] = useState<PeriodKey>("7d");
   const [showHidden, setShowHidden] = useState(false); // 종료·휴면 CC 기본 숨김
@@ -67,7 +71,8 @@ export function Insights({ creators, contents, onNav }: { creators: Creator[]; c
   const [id, setId] = useState(() => (all.find((c) => !isHiddenCreator(c)) ?? all[0])?.id ?? "");
   const list = showHidden ? all : all.filter((c) => !isHiddenCreator(c) || (tab === "cc" && c.id === id)); // 선택 중인 CC는 남김
   const c = all.find((x) => x.id === id);
-  return (<>
+  const own = useViewerContents(c, viewer);
+  return (<ViewerMode.Provider value={viewer}>
     <div className="subtabs" style={{ marginTop: 0 }}>
       <button className={tab === "cc" ? "active" : ""} onClick={() => setTab("cc")}>{T("CC별")}</button>
       <button className={tab === "all" ? "active" : ""} onClick={() => setTab("all")}>{T("전체 비교")}</button>
@@ -83,9 +88,10 @@ export function Insights({ creators, contents, onNav }: { creators: Creator[]; c
       : <>
         <Detail creators={all} c={c} period={period} />
         <div className="sec-h" style={{ marginTop: 22 }}><h2>{withCode(c.name)} {T("콘텐츠 아카이브")}</h2><span className="hint">{T("이 크리에이터의 SNS 콘텐츠")} · {T("전체 기간")}</span></div>
-        <ContentArchive contents={contents.filter((x) => x.creatorName === c.name)} showCreator={false} compact limit={8} onMore={onNav ? () => onNav("a-archive") : undefined} />
+        {viewer && !own.list ? <div className="note">{own.err ? `${T("불러오지 못했어요")}: ${T(own.err)}` : T("불러오는 중…")}</div>
+          : <ContentArchive contents={viewer ? own.list! : contents.filter((x) => x.creatorName === c.name)} showCreator={false} compact limit={8} onMore={onNav ? () => onNav("a-archive") : undefined} />}
       </>}
-  </>);
+  </ViewerMode.Provider>);
 }
 
 // ── CC별 ──

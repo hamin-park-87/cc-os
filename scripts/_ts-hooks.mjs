@@ -7,6 +7,7 @@ const src = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "src")
 registerHooks({
   resolve(spec, ctx, next) {
     let base = null;
+    if (spec === "@supabase/supabase-js" && globalThis.__fakeSupabase) return next(new URL("./_fake-supabase.mjs", import.meta.url).href, ctx); // API 테스트: 실제 DB 대신 가짜 DB
     if (spec === "next/server") return next("next/server.js", ctx);
     if (spec.startsWith("@/")) base = path.join(src, spec.slice(2));
     else if (spec.startsWith(".") && ctx.parentURL?.startsWith("file:") && !/\.\w+$/.test(spec)) base = path.join(path.dirname(fileURLToPath(ctx.parentURL)), spec);
