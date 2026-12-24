@@ -1,12 +1,12 @@
 // Instagram API with Instagram Login (Graph API) 어댑터.
 // 크리에이터의 인스타 프로페셔널 계정 데이터를 graph.instagram.com에서 수집.
 // 환경변수: IG_APP_ID, IG_APP_SECRET, NEXT_PUBLIC_APP_URL
+import { igApiVersion } from "@/lib/ig/version";
 import type {
   IngestProvider, ReelRaw, ContentMetric, AccountMetric, AudienceMetric, TokenHealth,
 } from "./provider";
 
 const GRAPH = "https://graph.instagram.com";
-const API_VERSION = "v21.0";
 
 export function igConfig() {
   // IG_* 또는 META_* 둘 다 허용
@@ -85,7 +85,7 @@ export async function refreshToken(token: string): Promise<{ accessToken: string
 
 export async function igGet(path: string, params: Record<string, string>) {
   const p = new URLSearchParams(params);
-  const { ok, j } = await getJson(`${GRAPH}/${API_VERSION}/${path}?${p.toString()}`);
+  const { ok, j } = await getJson(`${GRAPH}/${igApiVersion()}/${path}?${p.toString()}`);
   if (!ok || j.error) throw igError(j, `Graph 요청 실패: ${path}`);
   return j;
 }
@@ -102,7 +102,7 @@ export function metaProvider(token: string): IngestProvider {
       const out: ReelRaw[] = [];
       const MAX = 300; // 상한 (페이지네이션으로 전체 수집)
       const fields = "id,caption,media_type,media_product_type,permalink,thumbnail_url,media_url,timestamp";
-      let url = `${GRAPH}/${API_VERSION}/me/media?` + new URLSearchParams({ fields, limit: "50", access_token: token }).toString();
+      let url = `${GRAPH}/${igApiVersion()}/me/media?` + new URLSearchParams({ fields, limit: "50", access_token: token }).toString();
       while (url && out.length < MAX) {
         const res = await fetch(url);
         const j = await res.json();

@@ -16,7 +16,7 @@ function ig(over = () => null) {
   const urls = [];
   globalThis.fetch = async (u) => {
     const url = new URL(String(u)); urls.push(url);
-    const p = url.pathname.replace("/v21.0/", ""), metric = url.searchParams.get("metric") ?? "";
+    const p = url.pathname.replace(/^\/v\d+\.\d\//, ""), metric = url.searchParams.get("metric") ?? "";
     let j = over(p, metric, url);
     if (!j) {
       if (p === "me/media") j = { data: [{ id: "m1", permalink: "https://www.instagram.com/reel/A/", media_type: "VIDEO", media_product_type: "REELS", timestamp: iso(2) }] };
