@@ -3,6 +3,7 @@
 // - 폐지 지표(impressions·plays 등)는 쓰지 않음. 스토리는 수집하지 않음.
 import { igGet, IgApiError } from "@/lib/ingest/meta";
 import type { ReelRaw } from "@/lib/ingest/provider";
+import { jstDay } from "./rules";
 
 export type MediaItem = ReelRaw & { mediaType: string; productType: string; timestamp: string };
 
@@ -17,12 +18,12 @@ export async function listMedia(token: string, opts: { since: string; max?: numb
     let reachedOld = false;
     for (const m of (j.data ?? [])) {
       const ts = String(m.timestamp ?? "");
-      if (ts && ts.slice(0, 10) < opts.since) { reachedOld = true; break; }
+      if (ts && (jstDay(ts) ?? "") < opts.since) { reachedOld = true; break; }
       if (m.media_product_type === "STORY") continue;
       out.push({
         igMediaId: String(m.id), permalink: m.permalink ?? "", caption: m.caption ?? "",
         thumbnailUrl: m.thumbnail_url || (m.media_type === "VIDEO" ? "" : m.media_url || ""),
-        publishedAt: ts.slice(0, 10), timestamp: ts,
+        publishedAt: jstDay(ts) ?? "", timestamp: ts,
         mediaType: m.media_type ?? "", productType: m.media_product_type ?? "",
       });
       if (out.length >= max) return out;
@@ -104,7 +105,7 @@ export function monthRange(month: string) {
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 function breakdownMap(row: any): Record<string, number> {
   const out: Record<string, number> = {};
-  for (const r of (row?.total_value?.breakdowns?.[0]?.results ?? [])) out[String((r.dimension_values ?? [])[0] ?? "")] = Number(r.value) || 0;
+  for (const r of (row?.total_value?.breakdowns?.[0]?.results ?? [])) if (typeof r.value === "number") out[String((r.dimension_values ?? [])[0] ?? "").toUpperCase()] = r.value;
   return out;
 }
 export async function fetchAccountMonth(token: string, igUserId: string, month: string): Promise<AccountMonth> {

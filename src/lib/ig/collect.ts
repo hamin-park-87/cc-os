@@ -3,10 +3,12 @@ import { fetchProfile, igGet } from "@/lib/ingest/meta";
 import { listMedia, fetchMediaMetrics, fetchAccountMonth, fetchDemographics, type MediaMetrics } from "./insights";
 import { upsertReelsToContents, parseAudience, parseTopBreakdown } from "./sync";
 import { recordSuccess, recordFailure, classifyError } from "./health";
+import { elapsedDays, milestoneWindow, postedDay } from "./rules";
 
 // 인사이트 수집 (매일 1회 자동 작업이 "그날 할 일"만 처리)
 //  ① 정기: 매월 1일·16일(일본 시간) — 최근 60일 게시물 지표
-//  ② 전략 PR·외부 PR(kind pr/deal): 게시 8일째(D+7 + 데이터 지연) · 31일째(D+30) 1회씩 → 별도 행(정오 시각)
+//  ② 전략 PR·외부 PR(kind pr/deal): 게시 7~10일(D+7) · 30~33일(D+30)에 1회씩 → 별도 행(정오 시각)
+//     기간을 놓친 게시물(연결이 늦은 경우 등)은 D+7/D+30으로 부르지 않고 is_late 로 표시
 //  ③ 매월 1일: 지난달 계정 지표 + 팔로워 구성
 //  ④ 과거분 채우기: 계약일 이후 아직 지표가 없는 게시물 (backfill_done_at 비어 있는 CC를 1명씩)
 //  ⑤ 스크린샷 요청: 연결 안 된 CC의 전략 PR 게시물 D+7에 1회 (21일째 자동 종료)
@@ -58,14 +60,18 @@ async function patchAcct(admin: SupabaseClient, creatorId: string, patch: Record
 
 // ── 지표 1건 저장: null은 보내지 않음. 새 칸이 없으면(SQL 전) 기존 칸만으로 다시 저장 ──
 const OLD_METRIC_COLS = ["views", "reach", "likes", "comments", "saved", "shares", "follows", "avg_watch_time"];
-export async function writeMetrics(admin: SupabaseClient, contentId: string, capturedAt: string, m: Partial<MediaMetrics>, extra: Record<string, unknown> = {}) {
+export async function writeMetrics(admin: SupabaseClient, contentId: string, capturedAt: string, m: Partial<MediaMetrics>, extra: Record<string, unknown> = {}, errors: string[] = []) {
   const row: Record<string, unknown> = { content_id: contentId, captured_at: capturedAt, ...extra };
-  for (const [k, v] of Object.entries(m)) if (v != null) row[k] = v;
+  const vals = Object.entries(m).filter(([, v]) => v != null);
+  if (!vals.length) return false; // 받은 값이 하나도 없으면 빈 행을 만들지 않음 (다음에 다시)
+  for (const [k, v] of vals) row[k] = v;
   const { error } = await admin.from("content_metric_snapshots").upsert(row, { onConflict: "content_id,captured_at" });
   if (!error) return true;
+  if (extra.is_late) { errors.push(`지표 저장: ${error.message}`); return false; } // 늦음 표시를 못 남기면 저장하지 않음
   const old: Record<string, unknown> = { content_id: contentId, captured_at: capturedAt };
   for (const k of OLD_METRIC_COLS) if (row[k] != null) old[k] = row[k];
   const r2 = await admin.from("content_metric_snapshots").upsert(old, { onConflict: "content_id,captured_at" });
+  if (r2.error) errors.push(`지표 저장: ${r2.error.message}`);
   return !r2.error;
 }
 
@@ -104,37 +110,63 @@ export async function collectPeriodic(admin: SupabaseClient, a: Acct, opts: { si
   return { followers, contents: media.length, metrics, complete };
 }
 
+// 이 게시물을 지금 무엇으로 저장할지. 이미 있으면(예전에 늦게 재서 D+7로 저장된 행 포함) null
+export function milestoneDue(r: { id: string; published_at?: string | null; posted_at?: string | null }, have: { content_id: string; milestone: string | null; is_late?: boolean | null; captured_at: string }[], capturedAt: string, lateReady: boolean) {
+  const day = postedDay(r); if (!day) return null;
+  const age = elapsedDays(day, capturedAt), due = milestoneWindow(age);
+  const mine = have.filter((h) => h.content_id === r.id);
+  if (due !== "late") return due && !mine.some((h) => h.milestone === due) ? due : null;
+  if (!lateReady || age > 60) return null;
+  const want = age < 30 ? "d7" : "d30"; // 놓친 쪽: 11~29일이면 D+7, 34일부터는 D+30
+  return mine.some((h) => h.milestone === want || (h.is_late && (elapsedDays(day, h.captured_at) < 30) === (want === "d7"))) ? null : "late";
+}
+
 // ── ② D+7 / D+30 (전체 CC 한 번에) ──
 export async function collectMilestones(admin: SupabaseClient, accts: Acct[], deadline: number) {
   const byCreator = new Map(accts.filter((a) => CONNECTED.includes(a.status) && a.token).map((a) => [a.creator_id, a]));
   if (!byCreator.size) return { done: 0 };
-  const { data: rows } = await admin.from("contents").select("id, creator_id, ig_media_id, published_at")
-    .in("kind", ["pr", "deal"]).not("ig_media_id", "is", null)
-    .gte("published_at", daysAgo(61)).lte("published_at", daysAgo(8))
-    .in("creator_id", [...byCreator.keys()]);
-  const list = rows ?? [];
+  const errors: string[] = [];
+  const load = (cols: string) => admin.from("contents").select(cols)
+    .in("kind", ["pr", "deal"]).neq("status", "canceled").not("ig_media_id", "is", null)
+    .gte("published_at", daysAgo(61)).lte("published_at", daysAgo(6))
+    .in("creator_id", [...byCreator.keys()]).order("published_at", { ascending: true });
+  type Row = { id: string; creator_id: string; ig_media_id: string; published_at: string; posted_at?: string | null };
+  let q = await load("id, creator_id, ig_media_id, published_at, posted_at");
+  if (q.error) q = await load("id, creator_id, ig_media_id, published_at"); // 실제 투고 시각 칸이 없으면(SQL 전)
+  const list = (q.data ?? []) as unknown as Row[];
+  if (q.error) return { done: 0, errors: [`게시물 목록: ${q.error.message}`] };
   if (!list.length) return { done: 0 };
-  const have = await admin.from("content_metric_snapshots").select("content_id, milestone").in("content_id", list.map((r) => r.id)).in("milestone", ["d7", "d30"]);
-  if (have.error) return { done: 0, skipped: "DB 준비 필요(milestone 칸)" };
-  const got = new Set((have.data ?? []).map((r) => `${r.content_id}:${r.milestone}`));
+  const have: { content_id: string; milestone: string | null; is_late?: boolean | null; captured_at: string }[] = [];
+  let lateReady = true;
+  for (let i = 0; i < list.length; i += 100) {
+    const ids = list.slice(i, i + 100).map((r) => r.id);
+    const sel = (cols: string, cond: string) => admin.from("content_metric_snapshots").select(cols).in("content_id", ids).or(cond);
+    let r = await sel("content_id, milestone, is_late, captured_at", "milestone.in.(d7,d30),is_late.is.true");
+    if (r.error) { lateReady = false; r = await sel("content_id, milestone, captured_at", "milestone.in.(d7,d30)"); }
+    if (r.error) return { done: 0, skipped: "DB 준비 필요(milestone 칸)" };
+    have.push(...((r.data ?? []) as unknown as typeof have));
+  }
   const capturedAt = `${utcToday()}T12:00:00Z`;
-  let done = 0;
-  for (const r of list) {
+  let done = 0, late = 0, rateLimited = false;
+  // 제때 재야 하는 것부터 (늦은 것은 하루 이틀 밀려도 됨)
+  const todo = list.map((r) => ({ r, due: milestoneDue(r, have, capturedAt, lateReady) })).filter((x) => x.due)
+    .sort((x, y) => Number(x.due === "late") - Number(y.due === "late"));
+  for (const { r, due } of todo) {
     if (Date.now() > deadline) break;
-    const age = Math.floor((Date.now() - Date.parse(String(r.published_at))) / DAY);
-    const due = age >= 8 && age <= 30 && !got.has(`${r.id}:d7`) ? "d7" : age >= 31 && age <= 60 && !got.has(`${r.id}:d30`) ? "d30" : null;
-    if (!due) continue;
+    if (!byCreator.has(r.creator_id)) continue; // 이번 실행 중 연결 끊김
     const a = byCreator.get(r.creator_id as string)!;
     try {
       const info = await igGet(String(r.ig_media_id), { fields: "media_type,media_product_type", access_token: a.token });
       const v = await fetchMediaMetrics(a.token, { igMediaId: String(r.ig_media_id), productType: info.media_product_type, mediaType: info.media_type });
-      if (await writeMetrics(admin, r.id as string, capturedAt, v, { milestone: due })) done++;
+      if (await writeMetrics(admin, r.id, capturedAt, v, due === "late" ? { is_late: true } : { milestone: due }, errors)) { if (due === "late") late++; else done++; }
     } catch (e) {
-      if (classifyError(e) === "token_invalid") { await recordFailure(admin, a, e); byCreator.delete(a.creator_id); }
+      const k = classifyError(e);
+      if (k === "token_invalid") { await recordFailure(admin, a, e); a.status = "disconnected"; byCreator.delete(a.creator_id); }
+      if (k === "rate_limit") { rateLimited = true; break; }
       // 그 외(게시물 삭제·비공개 등)는 건너뜀 — 다음 날 다시 시도
     }
   }
-  return { done };
+  return { done, late, rateLimited, errors };
 }
 
 // ── ③ 계정 지표(지난달) + 팔로워 구성 (CC 1명) ──
@@ -144,15 +176,17 @@ export async function collectMonthly(admin: SupabaseClient, a: Acct, month = pre
   for (const k of ["reach", "reach_followers", "reach_non_followers", "views", "accounts_engaged", "total_interactions", "follows", "unfollows", "profile_links_taps"] as const) {
     if (m[k] != null) row[k] = m[k];
   }
-  await admin.from("creator_account_snapshots").upsert(row, { onConflict: "creator_id,date" });
+  const w = await admin.from("creator_account_snapshots").upsert(row, { onConflict: "creator_id,date" });
+  if (w.error) return { month, dbError: `월간 지표 저장: ${w.error.message}` }; // 완료로 기록하지 않음 → 다음 날 다시
 
   const d = await fetchDemographics(a.token, a.ig_user_id ?? "");
   const parsed = parseAudience(d.genderAge);
   const countries = parseTopBreakdown(d.country), cities = parseTopBreakdown(d.city);
   if (parsed || countries.length || cities.length) {
-    await admin.from("audience_snapshots").upsert(
-      { creator_id: a.creator_id, date: utcToday(), female_pct: parsed?.female ?? null, ages: parsed?.ages ?? null, countries, cities, raw: d.genderAge },
-      { onConflict: "creator_id,date" });
+    const base = { creator_id: a.creator_id, date: utcToday(), female_pct: parsed?.female ?? null, ages: parsed?.ages ?? null, countries, cities, raw: d.genderAge };
+    let s = await admin.from("audience_snapshots").upsert({ ...base, gender_unknown_pct: parsed?.unknown ?? null }, { onConflict: "creator_id,date" });
+    if (s.error) s = await admin.from("audience_snapshots").upsert(base, { onConflict: "creator_id,date" }); // 미확인 칸이 없으면(SQL 전)
+    if (s.error) d.errors.push(`저장: ${s.error.message}`);
   }
   // 실패 원인을 남김(성공하면 비움) — 조용히 삼키지 않음
   await patchAcct(admin, a.creator_id, d.errors.length
@@ -247,8 +281,13 @@ export async function runDaily(admin: SupabaseClient, deadline: number) {
     }
   };
 
+  // PR 카드와 일반 투고로 두 번 저장된 게시물 합치기 (ig_insights_v4.sql 실행 전이면 오류만 기록하고 계속)
+  const mg = await admin.rpc("ccos_merge_ig_duplicates");
+  log.merge = mg.error ? { error: mg.error.message } : mg.data;
   if (dbReady) log.screenshots = await syncScreenshotRequests(admin, accts);
-  log.milestones = await collectMilestones(admin, live, deadline);
+  const ms = await collectMilestones(admin, live, deadline);
+  log.milestones = ms;
+  if ("rateLimited" in ms && ms.rateLimited) stopAll = true;
 
   // 정기 수집: 가장 최근 1일/16일 이후 아직 안 한 CC
   const periodStart = latestPeriodStart();

@@ -4,6 +4,8 @@ import type { Brand, BrandProduct, Creator, Deal, Content, SecondaryReq } from "
 import type { SecondaryScope, SecondaryStatus } from "@/lib/types";
 import { autoAdvanceStep, logStepEvent, manualSource, type StepTrigger } from "@/lib/deals/step";
 import { applyDrop } from "@/lib/deals/drop";
+import { followerPoints } from "@/lib/ig/rules";
+import { audienceFromRow, type AudienceView } from "@/lib/ig/sync";
 
 // supabase 모드일 때만 실제 DB 쓰기. mock 모드면 no-op(메모리 변경은 호출부에서 처리).
 export const isDb = () =>
@@ -459,20 +461,16 @@ export async function getAccountSeries(creatorId: string): Promise<{ date: strin
   const { data, error } = await getSupabase().from("creator_account_snapshots")
     .select("date, followers").eq("creator_id", creatorId).order("date", { ascending: true });
   if (error) { console.warn("[acctSeries]", error.message); return []; }
-  return (data ?? []).map((r) => ({ date: String(r.date), followers: Number(r.followers) || 0 }));
+  return followerPoints(data ?? []); // 팔로워가 빈 행(월간 성과만 있는 매월 1일 행)은 0명이 아니라 「기록 없음」
 }
 
 // 오디언스(성별·연령) 최신 스냅샷 — audience_snapshots (RLS: 관리자 전체 / 크리에이터 본인)
-export async function getAudience(creatorId: string): Promise<{ female: number; ages: [string, number][]; countries: [string, number][]; cities: [string, number][] }> {
-  const empty = { female: -1, ages: [["13–17", 0], ["18–24", 0], ["25–34", 0], ["35–44", 0], ["45+", 0]] as [string, number][], countries: [] as [string, number][], cities: [] as [string, number][] };
-  if (!isDb() || !creatorId) return empty;
-  const { data } = await getSupabase().from("audience_snapshots").select("female_pct, ages, countries, cities")
+// 여성 비율 = 여성 ÷ (여성+남성). 원본(raw)으로 계산하므로 예전에 잘못 저장된 값도 바르게 나옴
+export async function getAudience(creatorId: string): Promise<AudienceView> {
+  if (!isDb() || !creatorId) return audienceFromRow(null);
+  const { data } = await getSupabase().from("audience_snapshots").select("female_pct, ages, countries, cities, raw")
     .eq("creator_id", creatorId).order("date", { ascending: false }).limit(1).maybeSingle();
-  if (!data) return empty;
-  return {
-    female: data.female_pct ?? -1, ages: (data.ages as [string, number][]) ?? empty.ages,
-    countries: (data.countries as [string, number][]) ?? [], cities: (data.cities as [string, number][]) ?? [],
-  };
+  return audienceFromRow(data);
 }
 
 // Phase A: 안건 공개 대시보드 공유 URL 생성/조회 (없으면 토큰 발급)

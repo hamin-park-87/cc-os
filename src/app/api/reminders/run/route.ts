@@ -64,7 +64,7 @@ export async function GET(req: NextRequest) {
       for (let i = 0; i < ids.length; i += 100) {
         const chunk = ids.slice(i, i + 100);
         ownPosts.push(...await readAll<ROwnPost>("contents(own)", () => admin.from("contents")
-          .select("id, creator_id, caption, permalink, published_at").eq("kind", "own").in("creator_id", chunk)
+          .select("id, creator_id, caption, permalink, published_at").eq("kind", "own").neq("status", "canceled").in("creator_id", chunk)
           .gte("published_at", shift(ups[0], -(POSTED_RANGE + 1))).lte("published_at", shift(ups[ups.length - 1], POSTED_RANGE + 1))));
       }
     }

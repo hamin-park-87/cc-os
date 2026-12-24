@@ -1,4 +1,6 @@
 "use client";
+import { useState } from "react";
+import { diffDays, splitSegments, GAP_DAYS } from "@/lib/ig/rules";
 
 export function Spark({ data, w = 520, h = 120 }: { data: number[]; w?: number; h?: number }) {
   const mn = Math.min(...data), mx = Math.max(...data), sp = mx - mn || 1;
@@ -15,6 +17,42 @@ export function Spark({ data, w = 520, h = 120 }: { data: number[]; w?: number; 
       <path d={d} stroke="var(--accent)" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" />
       <circle cx={last[0]} cy={last[1]} r="4" fill="var(--accent)" />
     </svg>
+  );
+}
+
+// 날짜가 있는 추이 선. 가로 위치는 실제 날짜 간격대로, 기록이 gap일 넘게 없는 기간은 선을 잇지 않고 끊는다.
+// 마우스·손가락을 올리면 그 날짜의 값을 보여 줌.
+export function TrendLine({ points, gap = GAP_DAYS, h = 150, from, to }: { points: { date: string; value: number }[]; gap?: number; h?: number; from?: string; to?: string }) {
+  const [hi, setHi] = useState<number | null>(null);
+  if (!points.length) return null;
+  const w = 640, padT = 14, padB = 6;
+  const d0 = from ?? points[0].date, span = Math.max(1, diffDays(d0, to ?? points[points.length - 1].date));
+  const vals = points.map((p) => p.value), mn = Math.min(...vals), mx = Math.max(...vals), sp = mx - mn || 1;
+  const X = (d: string) => (diffDays(d0, d) / span) * w, Y = (v: number) => padT + (1 - (v - mn) / sp) * (h - padT - padB);
+  const segs = splitSegments(points, gap);
+  const cur = hi == null ? null : points[hi];
+  const move = (e: React.PointerEvent<HTMLDivElement>) => {
+    const r = e.currentTarget.getBoundingClientRect(), x = ((e.clientX - r.left) / r.width) * w;
+    let best = 0; points.forEach((p, i) => { if (Math.abs(X(p.date) - x) < Math.abs(X(points[best].date) - x)) best = i; });
+    setHi(best);
+  };
+  const md = (d: string) => `${+d.slice(5, 7)}/${+d.slice(8, 10)}`;
+  return (
+    <div className="trend">
+      <div className="trend-plot" style={{ height: h }} onPointerMove={move} onPointerDown={move} onPointerLeave={() => setHi(null)}>
+        <svg viewBox={`0 0 ${w} ${h}`} width="100%" height={h} preserveAspectRatio="none" fill="none" aria-hidden="true">
+          {[mn, mx].map((v, i) => <line key={i} x1="0" x2={w} y1={Y(v)} y2={Y(v)} stroke="var(--border)" strokeWidth="1" vectorEffect="non-scaling-stroke" />)}
+          {segs.map((s, i) => <path key={i} d={s.length > 1 ? s.map((p, j) => `${j ? "L" : "M"}${X(p.date).toFixed(1)} ${Y(p.value).toFixed(1)}`).join(" ") : `M${X(s[0].date).toFixed(1)} ${Y(s[0].value).toFixed(1)}h.01`}
+            stroke="var(--accent)" strokeWidth={s.length > 1 ? 2 : 6} strokeLinecap="round" strokeLinejoin="round" vectorEffect="non-scaling-stroke" />)}
+          {cur && <line x1={X(cur.date)} x2={X(cur.date)} y1="0" y2={h} stroke="var(--border-strong)" strokeWidth="1" vectorEffect="non-scaling-stroke" />}
+        </svg>
+        <span className="trend-y" style={{ top: Y(mx) - 15 }}>{mx.toLocaleString("en-US")}</span>
+        {mx !== mn && <span className="trend-y" style={{ top: Y(mn) - 15 }}>{mn.toLocaleString("en-US")}</span>}
+        {cur && <><span className="trend-dot" style={{ left: `${(X(cur.date) / w) * 100}%`, top: Y(cur.value) }} />
+          <span className="chart-tip" style={{ left: `${Math.min(82, Math.max(18, (X(cur.date) / w) * 100))}%` }}><b className="num">{cur.value.toLocaleString("en-US")}</b> {md(cur.date)}</span></>}
+      </div>
+      <div className="trend-x"><span>{md(d0)}</span><span>{md(to ?? points[points.length - 1].date)}</span></div>
+    </div>
   );
 }
 

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { getAdminClient } from "@/lib/supabase/admin";
+import { latestMetrics } from "@/lib/insights/latest";
 import { isDisabledUser, DISABLED_MSG } from "@/lib/auth/active";
 
 // 로그인한 사용자가 특정 크리에이터의 업로드 콘텐츠(포트폴리오)를 조회.
@@ -43,19 +44,13 @@ export async function GET(req: NextRequest) {
     if (creatorId) cq = cq.eq("creator_id", creatorId);
     return cq.order("id", { ascending: true }).range(from, to);
   });
-  const idSet = new Set((contents ?? []).map((c) => c.id));
-  // 스냅샷은 전체를 페이지네이션으로 받아 ids로 필터(대량 in() URL 회피)
-  const allMetrics = await pageAll((from, to) =>
-    admin.from("content_metric_snapshots").select("content_id, views, reach, likes, comments, saved, shares, captured_at").order("id", { ascending: true }).range(from, to));
-  const metrics = allMetrics.filter((m) => idSet.has(m.content_id));
+  const latest = await latestMetrics(admin, (contents ?? []).map((c) => c.id)).catch(() => new Map() as Awaited<ReturnType<typeof latestMetrics>>);
   const [{ data: brands }, { data: creators }] = await Promise.all([
     admin.from("brands").select("id, name"),
     admin.from("creators").select("id, name"),
   ]);
   const bName = new Map((brands ?? []).map((b) => [b.id, b.name]));
   const cName = new Map((creators ?? []).map((c) => [c.id, c.name]));
-  const latest = new Map<string, Record<string, number | string>>();
-  for (const m of metrics ?? []) { const cur = latest.get(m.content_id); if (!cur || (m.captured_at as string) > (cur.captured_at as string)) latest.set(m.content_id, m); }
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const rows = (contents ?? []).map((c: any) => {
     const m = latest.get(c.id) ?? {};
