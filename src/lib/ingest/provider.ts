@@ -1,6 +1,8 @@
 // 수집·아카이빙 어댑터 계약. MockProvider(현재) ↔ MetaProvider(추후 Graph API).
 export interface ReelRaw {
-  igMediaId: string; permalink: string; caption: string; thumbnailUrl: string; publishedAt: string;
+  igMediaId: string; permalink: string; caption: string; thumbnailUrl: string;
+  publishedAt: string;  // 투고일 (일본 날짜 YYYY-MM-DD)
+  timestamp?: string;   // 인스타가 준 실제 투고 시각 (UTC)
 }
 export interface ContentMetric {
   views: number; reach: number; likes: number; comments: number; saved: number; shares: number;

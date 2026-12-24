@@ -1,5 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { IgApiError, refreshToken, fetchProfile } from "@/lib/ingest/meta";
+import { scrubTokens } from "./rules";
 
 // IG 연결 상태 관리 (자동 연장 · 끊김/일시 오류 구분 · 연속 실패 횟수).
 // 상태: active / expiring(만료 14일 이내인데 연장 실패) / disconnected(토큰 무효) / error(일시 오류) / expired·revoked(옛 값)
@@ -29,7 +30,7 @@ export function classifyError(e: unknown): ErrKind {
 
 // last_error 저장 형식: "<kind>: <원문>" — 화면에서 kind를 사람이 읽는 문장으로 바꿔 표시
 export function errText(kind: ErrKind, e: unknown): string {
-  return `${kind}: ${String((e as Error)?.message ?? e).slice(0, 300)}`;
+  return `${kind}: ${scrubTokens(String((e as Error)?.message ?? e)).slice(0, 300)}`;
 }
 
 // 새 칸/새 상태를 먼저 시도하고, 실패하면(SQL 실행 전) 옛 칸만으로 저장

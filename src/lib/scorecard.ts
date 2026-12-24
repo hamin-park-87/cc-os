@@ -2,12 +2,13 @@
 // 원칙: 읽기 집계만. 기존 데이터는 바꾸지 않음. 점수 환산·등급은 하지 않고 지표 원값만.
 // 계약종료 CC는 종료한 달까지만 집계 (보는 달 to 가 종료월 이후면 빠짐 → 지난 달 화면에는 남음)
 import { inContractMonth } from "./creatorState";
+import { elapsedDays, isOnTime } from "./ig/rules";
 
 export type ScCreator = { id: string; code?: string | null; name: string; contractDate?: string | null; monthlyQuota?: number | null; fixedCost?: number | null; dormant?: boolean; status?: string | null; category?: string | null; contractState?: "active" | "ended" | null; contractEndedOn?: string | null };
 export type ScQuotaPeriod = { creatorId: string; fromMonth: string; quota: number; note?: string | null };
 export type ScContent = { id: string; creatorId: string; kind: string; status: string; yearMonth?: string | null; publishedAt?: string | null; plannedDate?: string | null; brandName?: string | null; product?: string | null; permalink?: string | null; thumbnailUrl?: string | null; dealId?: string | null };
 export type ScDeal = { id: string; creatorId: string | null; title?: string | null; brand?: string | null; client?: string | null; fee: number; shareCompany: number; droppedAt?: string | null; uploadDate?: string | null; contentId?: string | null };
-export type ScView = { views: number; d7: boolean };
+export type ScView = { views: number; d7: boolean; elapsed?: number | null }; // elapsed: 게시 며칠 후에 잰 값인지
 export type ScFollower = { creatorId: string; date: string; followers: number };
 export type ScReach = { creatorId: string; date: string; reachFollowers: number; reachNonFollowers: number };
 export type ScBrand = { name: string; monthlyAmount?: number | null };
@@ -29,7 +30,7 @@ export type ScInput = {
 };
 
 export type ScNote = { type: "prorate" } | { type: "carry"; brand: string; date: string; ym: string } | { type: "planned"; n: number };
-export type ScPost = { id: string; date: string | null; ym: string; kind: string; brand?: string | null; product?: string | null; permalink?: string | null; thumbnailUrl?: string | null; carry?: boolean; views?: number; d7?: boolean };
+export type ScPost = { id: string; date: string | null; ym: string; kind: string; brand?: string | null; product?: string | null; permalink?: string | null; thumbnailUrl?: string | null; carry?: boolean; views?: number; d7?: boolean; elapsed?: number | null };
 export type ScMonth = { ym: string; quota: number; achieved: number; planned: number; notes: ScNote[] };
 export type ScRow = {
   id: string; code?: string | null; name: string; dormant: boolean; status?: string | null; contractEnded?: boolean;
@@ -47,6 +48,22 @@ export type ScRow = {
   gates: ScGate[];
 };
 export type ScResult = { to: string; period: string; asOf: string | null; cutline: number | null; cutlineN: number; rows: ScRow[] };
+
+// 게시물별 조회수: 게시 7~10일에 잰 D+7 값 우선, 없으면 가장 최근 값.
+// D+7로 저장돼 있어도 실제로 그 기간에 잰 것이 아니면(연결이 늦어 22일 후에 잰 값 등) D+7로 치지 않음. posted: 게시물 id → 투고일
+export function scorecardViews(snaps: { content_id: string; captured_at: string; views?: number | null; milestone?: string | null }[], posted: Map<string, string | null>): Record<string, ScView> {
+  const out: Record<string, ScView> = {}, at: Record<string, string> = {};
+  for (const s of snaps) {
+    if (s.views == null) continue;
+    const day = posted.get(s.content_id) ?? null;
+    const d7 = s.milestone === "d7" && isOnTime("d7", day, s.captured_at);
+    const cur = out[s.content_id];
+    if (cur?.d7 || (!d7 && cur && s.captured_at <= at[s.content_id])) continue;
+    out[s.content_id] = { views: s.views, d7, elapsed: day ? elapsedDays(day, s.captured_at) : null };
+    at[s.content_id] = s.captured_at;
+  }
+  return out;
+}
 
 // ── 날짜 도우미 ─────────────────────────────────
 // 게시 시각(ISO) → 일본 시간 날짜 'YYYY-MM-DD'. 날짜만 있으면 그대로.
@@ -136,7 +153,7 @@ export function computeScorecard(inp: ScInput): ScResult {
         if (carry) { m.notes.push({ type: "carry", brand: c.brandName || "", date: pub, ym }); base.quota.carry++; }
         m.achieved++;
         const v = inp.views[c.id];
-        base.quota.posts.push({ id: c.id, date: pub, ym, kind: c.kind, brand: c.brandName, product: c.product, permalink: c.permalink, thumbnailUrl: c.thumbnailUrl, carry, views: v?.views, d7: v?.d7 });
+        base.quota.posts.push({ id: c.id, date: pub, ym, kind: c.kind, brand: c.brandName, product: c.product, permalink: c.permalink, thumbnailUrl: c.thumbnailUrl, carry, views: v?.views, d7: v?.d7, elapsed: v?.elapsed });
       } else if (c.status === "planned") {
         const ym = c.yearMonth || null; const m = ym ? mMap.get(ym) : undefined;
         if (!m || !ym) continue;

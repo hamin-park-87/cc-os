@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getAdminClient } from "@/lib/supabase/admin";
+import { latestMetrics } from "@/lib/insights/latest";
 
 // 공개 포트폴리오 — 특정 크리에이터의 업로드 콘텐츠(공개 작업물) + 지표. PII 없음.
 export const revalidate = 300;
@@ -17,13 +18,11 @@ export async function GET(req: NextRequest) {
     .select("id, product, permalink, thumbnail_url, published_at, kind, brand_id")
     .eq("creator_id", creator.id).eq("status", "uploaded").neq("kind", "deal").limit(300);
   const ids = (contents ?? []).map((c) => c.id);
-  const [{ data: metrics }, { data: brands }] = await Promise.all([
-    ids.length ? admin.from("content_metric_snapshots").select("content_id, views, reach, likes, comments, saved, shares, captured_at").in("content_id", ids) : Promise.resolve({ data: [] }),
+  const [latest, { data: brands }] = await Promise.all([
+    latestMetrics(admin, ids).catch(() => new Map() as Awaited<ReturnType<typeof latestMetrics>>),
     admin.from("brands").select("id, name"),
   ]);
   const bName = new Map((brands ?? []).map((b) => [b.id, b.name]));
-  const latest = new Map<string, Record<string, number | string>>();
-  for (const m of metrics ?? []) { const cur = latest.get(m.content_id); if (!cur || (m.captured_at as string) > (cur.captured_at as string)) latest.set(m.content_id, m); }
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const items = (contents ?? []).map((c: any) => {

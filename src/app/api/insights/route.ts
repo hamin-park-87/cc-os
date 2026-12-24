@@ -1,0 +1,27 @@
+import { NextResponse, type NextRequest } from "next/server";
+import { requireActiveAdmin } from "@/lib/auth/requireAdminApi";
+import { jstToday } from "@/lib/ig/collect";
+import { buildCreator, compareRow, periodRange, PERIODS, type PeriodKey } from "@/lib/insights/calc";
+import { loadRaw } from "@/lib/insights/load";
+
+// 크리에이터 인사이트 (운영진 전용). 원본 지표가 아니라 계산한 결과만 보냄. 금액은 다루지 않음.
+// GET ?view=compare&period=7d            → { rows: CC별 한 줄 }
+// GET ?view=creator&creatorId=…&period=7d → { data: CC 1명 상세 }
+export const dynamic = "force-dynamic";
+export const maxDuration = 60;
+
+export async function GET(req: NextRequest) {
+  const auth = await requireActiveAdmin(req);
+  if ("error" in auth) return NextResponse.json({ error: auth.error }, { status: auth.status });
+  const q = new URL(req.url).searchParams, key = (q.get("period") ?? "7d") as PeriodKey, id = q.get("creatorId");
+  if (!PERIODS.includes(key) || (q.get("view") !== "compare" && !id)) return NextResponse.json({ error: "bad request" }, { status: 400 });
+  const today = jstToday(), period = periodRange(key, today);
+  try {
+    if (q.get("view") === "compare") return NextResponse.json({ period, rows: (await loadRaw(auth.admin, period)).map((r) => compareRow(r, key, today)) });
+    const [raw] = await loadRaw(auth.admin, period, id!);
+    return raw ? NextResponse.json({ data: buildCreator(raw, key, today) }) : NextResponse.json({ error: "not found" }, { status: 404 });
+  } catch (e) {
+    console.error("[인사이트]", (e as Error).message);
+    return NextResponse.json({ error: "인사이트를 불러오지 못했습니다" }, { status: 500 });
+  }
+}

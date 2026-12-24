@@ -318,7 +318,7 @@ function PostsModal({ title, list, planned, note, onClose }: { title: string; li
             {p.thumbnailUrl ? <img src={p.thumbnailUrl} alt="" loading="lazy" onError={(e) => { (e.currentTarget as HTMLImageElement).style.visibility = "hidden"; }} /> : <span className="sc-thumb-empty">▶</span>}
             <span className="sc-post-b">
               <b>{p.product || T("(제목 없음)")}</b>
-              <small>{md(p.date)} · {T(KIND[p.kind] ?? p.kind)}{p.brand ? ` · ${p.brand}` : ""}{p.views ? ` · ${fmt(p.views)}${T("회")}${p.d7 === false ? ` (${T("최신값")})` : ""}` : ""}</small>
+              <small>{md(p.date)} · {T(KIND[p.kind] ?? p.kind)}{p.brand ? ` · ${p.brand}` : ""}{p.views ? ` · ${fmt(p.views)}${T("회")}${p.d7 === false ? ` (${p.elapsed != null ? `${T("게시")} ${p.elapsed}${T("일 후")}` : T("최신값")})` : ""}` : ""}</small>
               {p.carry && <small style={{ color: "var(--warning)", fontWeight: 700 }}>{T("이월")}: {p.ym} {T("배정분")} → {md(p.date)} {T("게시")}</small>}
             </span>
             <span className="sc-post-go">{p.permalink ? "↗" : T("링크 없음")}</span>

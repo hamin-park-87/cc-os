@@ -1,6 +1,7 @@
 import type { DataProvider } from "./provider";
 import type { Brand, Creator, Content, Deal, Contract, Assignment, Account } from "@/lib/types";
 import { getSupabase } from "@/lib/supabase/client";
+import { isMergedOwn } from "@/lib/ig/rules";
 
 /* DB(snake_case) → 도메인 타입(camelCase) 매핑.
    RLS가 적용되므로 로그인한 사용자 권한에 맞는 행만 반환됩니다. */
@@ -98,6 +99,8 @@ function latestByContent(metrics: Row[]): Map<string, Row> {
   }
   return latest;
 }
+// 콘텐츠 목록. PR 카드와 합쳐진 일반 투고는 목록·아카이브·합계 어디에도 나오지 않게 여기서 뺌
+async function qContents(): Promise<Row[]> { return (await q("contents", CONTENT_COLS)).filter((r) => !isMergedOwn(r)); }
 // 지표 스냅샷: 출처(source) 칸이 있으면 함께 — 없으면(SQL 실행 전) 기본 칸만
 async function qSnaps(): Promise<Row[]> {
   const sb = getSupabase();
@@ -146,7 +149,7 @@ export const supabaseProvider: DataProvider = {
     return rows.map((r) => mapCreator(r, igByCreator.get(r.id)));
   },
   async contents() {
-    const [rows, brands, creators, metrics] = await Promise.all([q("contents", CONTENT_COLS), q("brands"), qCreators(), qSnaps()]);
+    const [rows, brands, creators, metrics] = await Promise.all([qContents(), q("brands"), qCreators(), qSnaps()]);
     const bName = new Map(brands.map((b) => [b.id, b.name]));
     const cName = new Map(creators.map((c) => [c.id, c.name]));
     const latest = latestByContent(metrics);
@@ -177,7 +180,7 @@ export const supabaseProvider: DataProvider = {
   async bundle() {
     const [brandRows, creatorRows, igs, contentRows, metrics, dealRows, contractRows, assignRows] = await Promise.all([
       q("brands"), qCreators(), q("ig_accounts", IG_COLS),
-      q("contents", CONTENT_COLS), qSnaps(),
+      qContents(), qSnaps(),
       qDeals(), q("contracts"), q("assignments"),
     ]);
     const bName = new Map(brandRows.map((b) => [b.id, b.name]));

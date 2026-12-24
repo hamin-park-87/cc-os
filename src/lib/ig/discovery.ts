@@ -7,6 +7,7 @@ import type { NextRequest } from "next/server";
 import type { ReelRaw } from "@/lib/ingest/provider";
 import { getAdminClient } from "@/lib/supabase/admin";
 import { upsertReelsToContents } from "./sync";
+import { jstDay } from "./rules";
 import { isDisabledUser, DISABLED_MSG } from "@/lib/auth/active";
 
 const API_VERSION = "v21.0";
@@ -40,7 +41,7 @@ export class DiscoveryError extends Error {
   get stopsRun() { return this.code === "rate_limit" || this.code === "token" || this.code === "not_configured"; }
 }
 
-export type DiscoveredMedia = ReelRaw & { likes: number; comments: number; views: number | null; timestamp: string };
+export type DiscoveredMedia = ReelRaw & { likes: number | null; comments: number | null; views: number | null; timestamp: string };
 type Page = { followers: number | null; mediaCount: number | null; media: DiscoveredMedia[]; after: string };
 
 // Instagram 로그인 토큰(IG…)은 graph.instagram.com, Facebook 로그인 토큰은 graph.facebook.com
@@ -99,8 +100,9 @@ async function fetchPage(username: string, opts: { after?: string; limit: number
       igMediaId: String(m.id), permalink: m.permalink ?? "", caption: m.caption ?? "",
       // 동영상의 media_url은 영상 파일이라 썸네일로 쓰지 않음
       thumbnailUrl: m.thumbnail_url || (m.media_type === "VIDEO" ? "" : m.media_url || ""),
-      publishedAt: (m.timestamp ?? "").slice(0, 10), timestamp: m.timestamp ?? "",
-      likes: Number(m.like_count) || 0, comments: Number(m.comments_count) || 0,
+      publishedAt: jstDay(m.timestamp) ?? "", timestamp: m.timestamp ?? "",
+      // 좋아요 수를 숨긴 게시물은 값이 오지 않음 → 0이 아니라 빈 값
+      likes: typeof m.like_count === "number" ? m.like_count : null, comments: typeof m.comments_count === "number" ? m.comments_count : null,
       views: typeof m.view_count === "number" ? m.view_count : null,
     })),
     // 다음 페이지: next 링크가 있거나, 한 페이지를 꽉 채웠고 커서가 있을 때
@@ -157,30 +159,34 @@ export async function discoverCreator(
 
     // 게시물 → contents (기존 분류 규칙 그대로), 좋아요·댓글·조회수 → content_metric_snapshots
     let metrics = 0;
+    const dbErrors: string[] = [];
     if (media.length) {
-      const idByMedia = await upsertReelsToContents(admin, creator.id, media);
+      const idByMedia = await upsertReelsToContents(admin, creator.id, media, dbErrors);
       const capturedAt = `${today}T00:00:00Z`;
-      const withViews: Record<string, unknown>[] = [], noViews: Record<string, unknown>[] = [];
+      // 못 받은 항목은 보내지 않음(기존 값 보존). 한 번에 저장하려면 칸 구성이 같아야 해서 구성별로 묶음
+      const groups = new Map<string, Record<string, unknown>[]>();
       for (const m of media) {
         const cid = idByMedia.get(m.igMediaId);
         if (!cid) continue;
-        const row = { content_id: cid, captured_at: capturedAt, likes: m.likes, comments: m.comments };
-        // 조회수를 못 받은 경우 views 칸은 건드리지 않음(기존 값 보존)
-        if (m.views != null) withViews.push({ ...row, views: m.views }); else noViews.push(row);
+        const vals = Object.entries({ likes: m.likes, comments: m.comments, views: m.views }).filter(([, v]) => v != null);
+        if (!vals.length) continue;
+        const key = vals.map(([k]) => k).join();
+        groups.set(key, [...(groups.get(key) ?? []), { content_id: cid, captured_at: capturedAt, ...Object.fromEntries(vals) }]);
       }
-      for (const rows of [withViews, noViews]) {
+      for (const rows of groups.values()) {
         for (let i = 0; i < rows.length; i += 200) {
           const { error } = await admin.from("content_metric_snapshots").upsert(rows.slice(i, i + 200), { onConflict: "content_id,captured_at" });
-          if (!error) metrics += Math.min(200, rows.length - i);
+          if (error) dbErrors.push("지표 저장: " + error.message); else metrics += Math.min(200, rows.length - i);
         }
       }
     }
+    if (dbErrors.length) console.error("[discovery]", creator.id, dbErrors.join(" / "));
 
     await setStatus({
       ok: true, error_code: null, error_message: null, last_success_at: now,
       ...(opts.mode === "backfill" && complete ? { backfill_done_at: now } : {}),
     });
-    return { ok: true as const, followers: first?.followers ?? null, contents: media.length, metrics, complete };
+    return { ok: true as const, followers: first?.followers ?? null, contents: media.length, metrics, complete, dbErrors };
   } catch (e) {
     const err = e instanceof DiscoveryError ? e : new DiscoveryError("other", String((e as Error)?.message ?? e).slice(0, 300));
     if (err.stopsRun) throw err; // 다음 회차에 재시도 — 이 CC를 실패로 표시하지 않음

@@ -1,13 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getAdminClient } from "@/lib/supabase/admin";
 import { getCaller } from "@/lib/ig/auth";
-import { utcToday, shotStartDate } from "@/lib/ig/collect";
+import { shotStartDate } from "@/lib/ig/collect";
+import { elapsedDays, milestoneWindow, postedDay } from "@/lib/ig/rules";
 
 // 스크린샷 예비 수단 (연결 안 된 CC의 전략 PR 게시물 D+7)
 // GET  (운영진) → 요청 목록 + 업로드 이미지 임시 주소(1시간)
 // POST multipart { contentId, file }            (크리에이터 본인) → 업로드, 상태 uploaded
 // POST json { contentId, action: "skip" }       (크리에이터 본인) → 상태 skipped (다시 안 뜸)
-// POST json { contentId, action: "enter", views, reach, saved, shares } (운영진) → 지표 저장(source='manual', milestone='d7'), 상태 entered
+// POST json { contentId, action: "enter", views, reach, saved, shares } (운영진) → 지표 저장(source='manual', 올린 날이 게시 7~10일이면 milestone='d7'), 상태 entered
 export const dynamic = "force-dynamic";
 const BUCKET = "insight-shots";
 const MAX_BYTES = 10 * 1024 * 1024;
@@ -79,11 +80,20 @@ export async function POST(req: NextRequest) {
     if (Object.values(vals).every((v) => v == null)) return NextResponse.json({ error: "숫자를 1개 이상 입력해 주세요" }, { status: 400 });
     const metrics: Record<string, number> = {};
     for (const [k, v] of Object.entries(vals)) if (v != null) metrics[k] = v;
-    // 이미 D+7 행이 있으면 그 행을 고치고, 없으면 새 행(정오 시각 — discovery 행과 겹치지 않음)
-    const { data: ex } = await admin.from("content_metric_snapshots").select("id").eq("content_id", contentId).eq("milestone", "d7").maybeSingle();
-    const w = ex
-      ? await admin.from("content_metric_snapshots").update({ ...metrics, source: "manual" }).eq("id", ex.id)
-      : await admin.from("content_metric_snapshots").upsert({ content_id: contentId, captured_at: `${utcToday()}T12:00:00Z`, milestone: "d7", source: "manual", ...metrics }, { onConflict: "content_id,captured_at" });
+    // 스크린샷을 올린 날(= 실제로 잰 날)이 게시 7~10일이면 D+7, 아니면 늦게 잰 값으로 저장
+    const [{ data: ct }, { data: rq }, { data: ex }] = await Promise.all([
+      admin.from("contents").select("*").eq("id", contentId).maybeSingle(),
+      admin.from("content_insight_requests").select("uploaded_at").eq("content_id", contentId).maybeSingle(),
+      admin.from("content_metric_snapshots").select("id").eq("content_id", contentId).eq("source", "manual").limit(1).maybeSingle(),
+    ]);
+    const measured = new Date(rq?.uploaded_at ?? Date.now()).toISOString();
+    const posted = ct ? postedDay(ct) : null;
+    const onTime = !!posted && milestoneWindow(elapsedDays(posted, measured)) === "d7";
+    const capturedAt = `${measured.slice(0, 10)}T12:00:00Z`;
+    const put = (extra: Record<string, unknown>) => admin.from("content_metric_snapshots").upsert({ content_id: contentId, captured_at: capturedAt, source: "manual", ...extra, ...metrics }, { onConflict: "content_id,captured_at" });
+    // 이미 직접 입력한 행이 있으면 그 행을 고침. 늦음 표시 칸이 없으면(SQL 실행 전) 표시 없이 저장
+    let w = ex ? await admin.from("content_metric_snapshots").update(metrics).eq("id", ex.id) : await put(onTime ? { milestone: "d7" } : { is_late: true });
+    if (w.error && !ex && !onTime) w = await put({});
     if (w.error) return NextResponse.json({ error: w.error.message }, { status: 500 });
     await admin.from("content_insight_requests").update({ status: "entered", entered_at: new Date().toISOString(), entered_by: c.userId }).eq("content_id", contentId);
     return NextResponse.json({ ok: true });

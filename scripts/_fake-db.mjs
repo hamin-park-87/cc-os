@@ -1,0 +1,50 @@
+// 테스트용 메모리 DB — supabase-js 중 수집 코드가 쓰는 부분만 흉내 냄. opts.missing: 없는 칸, opts.fail: 강제 오류
+let seq = 0;
+export function fakeDb(tables, opts = {}) {
+  const uniq = { contents: ["ig_media_id"] };
+  const calls = [];
+  const from = (t) => {
+    const rows = (tables[t] ??= []);
+    const st = { op: "select", filters: [], cols: "*", range: null, order: [] };
+    const miss = (o) => (opts.missing?.[t] ?? []).find((c) => (typeof o === "string" ? new RegExp(`\\b${c}\\b`).test(o) : [].concat(o).some((r) => c in r)));
+    const run = () => {
+      const forced = opts.fail?.[`${t}.${st.op}`]; if (forced) return { data: null, error: { message: forced } };
+      if (opts.missingTables?.includes(t)) return { data: null, error: { message: `relation "${t}" does not exist` } };
+      const m = miss(st.op === "select" ? st.cols : st.val); if (m) return { data: null, error: { message: `column ${t}.${m} does not exist` } };
+      const hit = () => rows.filter((r) => st.filters.every((f) => f(r)));
+      calls.push({ t, op: st.op, val: st.val });
+      if (st.op === "select") {
+        let out = hit().map((r) => ({ ...r }));
+        for (const [k, asc] of [...st.order].reverse()) out.sort((a, b) => (a[k] < b[k] ? -1 : a[k] > b[k] ? 1 : 0) * (asc ? 1 : -1));
+        out = st.range ? out.slice(st.range[0], st.range[1] + 1) : out.slice(0, st.lim ?? 1000);
+        return { data: st.single ? out[0] ?? null : out, error: null };
+      }
+      if (st.op === "update") {
+        const target = hit();
+        for (const k of uniq[t] ?? []) if (st.val[k] != null && rows.some((r) => r[k] === st.val[k] && !target.includes(r))) return { data: null, error: { message: `duplicate key ${k}` } };
+        for (const r of target) Object.assign(r, st.val); return { data: null, error: null };
+      }
+      const keys = (st.conflict ?? "id").split(","); let last = null;
+      for (const v of [].concat(st.val)) {
+        const ex = st.op === "upsert" && rows.find((r) => keys.every((k) => v[k] != null && r[k] === v[k]));
+        if (ex) { if (!st.ignore) Object.assign(ex, v); } else rows.push(last = { id: `new${++seq}`, ...v });
+      }
+      return { data: st.single ? last && { ...last } : null, error: null };
+    };
+    const q = {
+      select(c = "*") { st.cols = c; return q; }, update(v) { st.op = "update"; st.val = v; return q; }, insert(v) { st.op = "insert"; st.val = v; return q; },
+      upsert(v, o = {}) { st.op = "upsert"; st.val = v; st.conflict = o.onConflict; st.ignore = o.ignoreDuplicates; return q; },
+      eq(k, v) { st.filters.push((r) => r[k] === v); return q; }, neq(k, v) { st.filters.push((r) => r[k] !== v); return q; },
+      in(k, v) { st.filters.push((r) => v.includes(r[k])); return q; }, is(k, v) { st.filters.push((r) => (r[k] ?? null) === v); return q; },
+      not(k, _o, v) { st.filters.push((r) => (r[k] ?? null) !== v); return q; },
+      gte(k, v) { st.filters.push((r) => r[k] != null && r[k] >= v); return q; }, lte(k, v) { st.filters.push((r) => r[k] != null && r[k] <= v); return q; },
+      lt(k, v) { st.filters.push((r) => r[k] != null && r[k] < v); return q; }, gt(k, v) { st.filters.push((r) => r[k] != null && r[k] > v); return q; },
+      or() { st.filters.push((r) => ["d7", "d30"].includes(r.milestone) || r.is_late === true); return q; }, // 수집 코드가 쓰는 조건 1가지만
+      order(k, o = {}) { st.order.push([k, o.ascending !== false]); return q; }, limit(n) { st.lim = n; return q; }, range(a, b) { st.range = [a, b]; return q; },
+      maybeSingle() { st.single = true; return q; }, single() { st.single = true; return q; },
+      then(ok, no) { return Promise.resolve().then(run).then(ok, no); },
+    };
+    return q;
+  };
+  return { from, tables, calls, rpc: async (n, a) => opts.rpc?.[n] ? { data: await opts.rpc[n](a), error: null } : { data: null, error: { message: `function ${n} does not exist` } } };
+}

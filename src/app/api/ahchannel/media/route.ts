@@ -2,6 +2,9 @@ import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { getAdminClient } from "@/lib/supabase/admin";
 import { isDisabledUser, DISABLED_MSG } from "@/lib/auth/active";
+import { addDays, followerPoints, isMergedOwn, pointAt } from "@/lib/ig/rules";
+import { audienceFromRow } from "@/lib/ig/sync";
+import { latestMetrics } from "@/lib/insights/latest";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -26,10 +29,10 @@ async function auth(req: NextRequest) {
 
 const EMPTY = {
   connected: false, name: "ah!channel", handle: null as string | null,
-  kpi: { followers: 0, impressions: 0, reach: 0, newFollowers: 0, contentCount: 0 },
+  kpi: { followers: null as number | null, impressions: null as number | null, reach: null as number | null, newFollowers: null as number | null, contentCount: 0 },
   followerSeries: [] as { date: string; followers: number }[],
   weeklyGrowth: [] as { week: string; delta: number; pct: number }[],
-  audience: { female: 0, ages: [] as [string, number][], countries: [] as [string, number][], cities: [] as [string, number][] },
+  audience: audienceFromRow(null),
   contents: [] as unknown[],
 };
 
@@ -48,42 +51,36 @@ export async function GET(req: NextRequest) {
 
   // 팔로워 추이
   const { data: snaps } = await admin.from("creator_account_snapshots").select("date, followers").eq("creator_id", cid).order("date", { ascending: true });
-  const followerSeries = (snaps || []).map((r) => ({ date: String(r.date), followers: Number(r.followers) || 0 }));
-  const followers = followerSeries.length ? followerSeries[followerSeries.length - 1].followers : 0;
+  const followerSeries = followerPoints(snaps ?? []); // 팔로워가 빈 행(월간 성과)은 0명이 아니라 기록 없음
+  const followers = followerSeries.at(-1)?.followers ?? null;
 
-  // 주간 성장(스냅샷 7일 간격 근사)
+  // 주간 성장: 최신 기록일부터 7일씩 거슬러 비교. 7일 전 기록(없으면 최대 2일 더 이전)이 없는 주는 계산하지 않음
+  const at = (d: string) => pointAt(followerSeries, d);
   const weeklyGrowth: { week: string; delta: number; pct: number }[] = [];
-  for (let i = followerSeries.length - 1; i > 0 && weeklyGrowth.length < 13; i--) {
-    const cur = followerSeries[i], prev = followerSeries[Math.max(0, i - 7)];
-    const delta = cur.followers - prev.followers;
-    weeklyGrowth.push({ week: cur.date, delta, pct: prev.followers ? +(delta / prev.followers * 100).toFixed(1) : 0 });
-    i -= 6;
+  if (followerSeries.length) for (let i = 0, d = followerSeries.at(-1)!.date; i < 13; i++, d = addDays(d, -7)) {
+    const cur = at(d), prev = at(addDays(d, -7));
+    if (cur && prev) weeklyGrowth.push({ week: d, delta: cur.followers - prev.followers, pct: +((cur.followers - prev.followers) / prev.followers * 100).toFixed(1) });
   }
 
   // 오디언스(최신)
-  const { data: aud } = await admin.from("audience_snapshots").select("female_pct, ages, countries, cities").eq("creator_id", cid).order("captured_at", { ascending: false }).limit(1).maybeSingle();
-  const audience = { female: aud?.female_pct ?? 0, ages: aud?.ages ?? [], countries: aud?.countries ?? [], cities: aud?.cities ?? [] };
+  const { data: aud } = await admin.from("audience_snapshots").select("female_pct, ages, countries, cities, raw").eq("creator_id", cid).order("date", { ascending: false }).limit(1).maybeSingle();
+  const audience = audienceFromRow(aud);
 
-  // 콘텐츠 + 최신 지표
-  const { data: cts } = await admin.from("contents").select("id, permalink, thumbnail_url, product, published_at").eq("creator_id", cid).order("published_at", { ascending: false }).range(0, 999);
-  const ids = (cts || []).map((c) => c.id);
-  const metricByContent: Record<string, Record<string, number>> = {};
-  if (ids.length) {
-    const { data: ms } = await admin.from("content_metric_snapshots").select("content_id, views, likes, comments, saved, shares, reach, captured_at").in("content_id", ids).order("captured_at", { ascending: false });
-    for (const m of ms || []) { if (!metricByContent[m.content_id]) metricByContent[m.content_id] = { views: m.views ?? 0, likes: m.likes ?? 0, comments: m.comments ?? 0, saved: m.saved ?? 0, shares: m.shares ?? 0, reach: (m as { reach?: number }).reach ?? 0 }; }
-  }
-  const contents = (cts || []).map((c) => {
-    const m = metricByContent[c.id] || { views: 0, likes: 0, comments: 0, saved: 0, shares: 0, reach: 0 };
-    return { id: c.id, caption: c.product || "", permalink: c.permalink, thumbnailUrl: c.thumbnail_url, publishedAt: c.published_at, ...m };
+  // 콘텐츠 + 최신 지표 (PR 카드와 합쳐진 일반 투고 제외)
+  const { data: rows } = await admin.from("contents").select("id, permalink, thumbnail_url, product, published_at, kind, status").eq("creator_id", cid).order("published_at", { ascending: false }).range(0, 999);
+  const cts = (rows ?? []).filter((c) => !isMergedOwn(c));
+  const metrics = await latestMetrics(admin, cts.map((c) => c.id));
+  const contents = cts.map((c) => {
+    const m = metrics.get(c.id) ?? {};
+    return { id: c.id, caption: c.product || "", permalink: c.permalink, thumbnailUrl: c.thumbnail_url, publishedAt: c.published_at,
+      views: m.views ?? null, likes: m.likes ?? null, comments: m.comments ?? null, saved: m.saved ?? null, shares: m.shares ?? null, reach: m.reach ?? null };
   });
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const impressions = contents.reduce((s, c: any) => s + (c.views || 0), 0);
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const reach = contents.reduce((s, c: any) => s + (c.reach || 0), 0);
+  const sum = (k: "views" | "reach") => contents.some((c) => c[k] != null) ? contents.reduce((s, c) => s + (c[k] ?? 0), 0) : null;
+  const impressions = sum("views"), reach = sum("reach");
 
   return NextResponse.json({
     connected: !!acct, name: media.name, handle: media.handle,
-    kpi: { followers, impressions, reach, newFollowers: weeklyGrowth[0]?.delta ?? 0, contentCount: contents.length },
+    kpi: { followers, impressions, reach, newFollowers: weeklyGrowth[0]?.week === followerSeries.at(-1)?.date ? weeklyGrowth[0]?.delta ?? null : null, contentCount: contents.length },
     followerSeries, weeklyGrowth, audience, contents,
   }, { headers: { "Cache-Control": "no-store" } });
 }

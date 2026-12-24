@@ -1,8 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { requireActiveAdmin } from "@/lib/auth/requireAdminApi";
-import { computeScorecard, REVIEW_KEYS, type ScInput, type ScReview } from "@/lib/scorecard";
+import { computeScorecard, scorecardViews, REVIEW_KEYS, type ScInput, type ScReview } from "@/lib/scorecard";
 import { isContractViewerById } from "@/lib/contractRegistry/server";
+import { postedDay } from "@/lib/ig/rules";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -30,6 +31,13 @@ async function creatorsWithState(admin: SupabaseClient) {
   return r.ok ? r : all(admin, "creators", base);
 }
 
+// 실제 투고 시각 칸(ig_insights_v4.sql)이 아직 없으면 저장된 투고일만으로
+async function contentRows(admin: SupabaseClient) {
+  const base = "id, creator_id, kind, status, year_month, published_at, planned_date, brand_id, client, product, permalink, thumbnail_url, deal_id";
+  const r = await all(admin, "contents", base + ", posted_at");
+  return r.ok ? r : all(admin, "contents", base);
+}
+
 export async function GET(req: NextRequest) {
   const a = await requireActiveAdmin(req);
   if ("error" in a) return NextResponse.json({ error: a.error }, { status: a.status });
@@ -39,7 +47,7 @@ export async function GET(req: NextRequest) {
 
   const [cr, ct, dl, snaps, fol, acct, br, asg, qp, rv, gt] = await Promise.all([
     creatorsWithState(admin),
-    all(admin, "contents", "id, creator_id, kind, status, year_month, published_at, planned_date, brand_id, client, product, permalink, thumbnail_url, deal_id"),
+    contentRows(admin),
     all(admin, "deals", "id, creator_id, title, brand, client, fee, share_company, dropped_at, upload_date, content_id"),
     all(admin, "content_metric_snapshots", "content_id, captured_at, views, milestone"),
     all(admin, "creator_follower_snapshots", "creator_id, date, followers, captured_at"),
@@ -65,20 +73,12 @@ export async function GET(req: NextRequest) {
   const disabledIds = new Set((disabled ?? []).map((p) => p.id));
   const bName = new Map(br.rows.map((b) => [b.id, b.name]));
 
-  // 게시물별 조회수: D+7(milestone='d7') 우선, 없으면 가장 최근 값
-  const views: ScInput["views"] = {};
-  const latest = new Map<string, Row>();
-  for (const s of snaps.rows) {
-    if (s.views == null) continue;
-    if (s.milestone === "d7") { views[s.content_id] = { views: s.views, d7: true }; continue; }
-    const cur = latest.get(s.content_id);
-    if (!cur || s.captured_at > cur.captured_at) latest.set(s.content_id, s);
-  }
-  for (const [id, s] of latest) if (!views[id]) views[id] = { views: s.views, d7: false };
+  // 게시물별 조회수: 게시 7~10일에 잰 D+7 우선, 없으면 가장 최근 값
+  const views: ScInput["views"] = scorecardViews(snaps.rows as Parameters<typeof scorecardViews>[0], new Map(ct.rows.map((c) => [c.id, postedDay(c)])));
   const asOfCandidates = [...snaps.rows.map((s) => s.captured_at), ...fol.rows.map((f) => f.captured_at)].filter(Boolean).sort();
 
   const followers = [
-    ...fol.rows.map((f) => ({ creatorId: f.creator_id, date: String(f.date), followers: Number(f.followers ?? 0) })),
+    ...fol.rows.filter((f) => f.followers != null).map((f) => ({ creatorId: f.creator_id, date: String(f.date), followers: Number(f.followers) })),
     ...acct.rows.filter((x) => x.followers != null).map((x) => ({ creatorId: x.creator_id, date: String(x.date), followers: Number(x.followers) })),
   ];
   const input: ScInput = {

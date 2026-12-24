@@ -4,11 +4,15 @@ import type { Brand, BrandType, BrandWorkflow, BrandProduct, Creator, Content, C
 import { Avatar } from "./Avatar";
 import { Modal, Field, inp } from "./Modal";
 import { ContentArchive } from "./ContentArchive";
-import { Spark, MiniSpark, Donut, Bars } from "./charts";
+import { TrendLine, MiniSpark, Bars } from "./charts";
+import { GenderSplit, GeoList } from "./Audience";
+import { Insights, AutoSummary } from "./Insights";
 import { fmt, kfmt, yen, engRate, monthOf, contentMonth, registerCreatorCodes, withCode, creatorCode, localDT, canonicalIgUrl } from "@/lib/format";
 import { UNIT_PRICE, ALL_BRANDS, BRAND_COLOR, accounts as ACCOUNTS } from "@/lib/data/seed";
 import { supabaseConfigured, getSupabase } from "@/lib/supabase/client";
 import { saveCreator, deleteCreator, patchCreator, setCreatorDormant, saveDeal, deleteDeal, setDealStep, setAssignment, createDealContent, saveBrand, deleteBrand, getBrandProducts, addBrandProduct, deleteBrandProduct, getProductAssignments, setProductAssignment, getSecondaryRequests, createSecondaryRequest, setSecondaryStatus, setSecondaryAdCode, setCreatorConsent, tagContentBrand, getAccounts, type AccountRow, setBrandMonthly, createPlannedContent, updateContentSchedule, updateDealSchedule, deleteContent, uploadAttachment, patchContentFields, getOrientSheets, addOrientSheet, deleteOrientSheet, translateOrientSheet, translateAllOrientSheets, getFeedback, getFeedbackFull, saveFeedback, type FeedbackAttachment, bulkShip, getAccountSeries, getAudience, exportDealsXlsx, getDealShareUrl, logManualDealStep, autoAdvanceDealStep, setDealDropped } from "@/lib/data/writes";
+import { audienceFromRow, type AudienceView } from "@/lib/ig/sync";
+import { splitSegments, type FollowerPoint } from "@/lib/ig/rules";
 import { DEAL_STEP, type StepTrigger } from "@/lib/deals/step";
 import type { SecondaryReq, SecondaryScope, OrientSheet, Client } from "@/lib/types";
 import { getClients, saveClient, deleteClient } from "@/lib/data/writes";
@@ -51,20 +55,24 @@ const md = (dt?: string) => dt ? `${+dt.slice(5, 7)}/${+dt.slice(8, 10)}` : "—
 const ymd = (dt?: string | null) => dt ? dt.slice(0, 10).replace(/-/g, "/") : "—"; // 2026/08/27
 const md2 = (dt?: string | null) => dt ? `${+dt.slice(5, 7)}/${+dt.slice(8, 10)}` : "—"; // 12/10 (표에서 폭 절약, 전체 날짜는 마우스를 올리면)
 // 팔로워 추이 실데이터(creator_account_snapshots) 로드 훅 — 일별 포인트
-type FollowerPoint = { date: string; followers: number };
 function useFollowerSeries(creatorId?: string | null): FollowerPoint[] {
   const [pts, setPts] = useState<FollowerPoint[]>([]);
   useEffect(() => { if (!creatorId) { setPts([]); return; } getAccountSeries(creatorId).then(setPts).catch(() => setPts([])); }, [creatorId]);
   return pts;
 }
 // 일/주/월 집계 — 주·월은 각 기간의 마지막(최신) 팔로워 값 사용
-function aggFollowers(points: FollowerPoint[], gran: "d" | "w" | "m"): number[] {
-  if (gran === "d") return points.map((p) => p.followers);
+function aggFollowers(points: FollowerPoint[], gran: "d" | "w" | "m"): FollowerPoint[] {
+  if (gran === "d") return points;
   const key = (d: string) => gran === "m" ? d.slice(0, 7) : String(Math.floor(new Date(d + "T00:00:00Z").getTime() / 86400000 / 7));
-  const last = new Map<string, number>(); // points가 날짜 오름차순이라 마지막 값이 기간 대표
-  for (const p of points) last.set(key(p.date), p.followers);
+  const last = new Map<string, FollowerPoint>(); // points가 날짜 오름차순이라 마지막 값이 기간 대표
+  for (const p of points) last.set(key(p.date), p);
   return [...last.values()];
 }
+// 작은 그래프용: 기록이 이어지는 마지막 구간만 (끊긴 기간을 이어 그리지 않음)
+const recentRun = (points: FollowerPoint[]): number[] | undefined => {
+  const seg = splitSegments(points).at(-1) ?? [];
+  return seg.length > 1 ? seg.map((p) => p.followers / 1000) : undefined;
+};
 // 팔로워 추이 카드 (일/주/월 토글 + 스파크라인)
 function FollowerTrend({ points, hint }: { points: FollowerPoint[]; hint?: string }) {
   const [gran, setGran] = useState<"d" | "w" | "m">("d");
@@ -80,20 +88,18 @@ function FollowerTrend({ points, hint }: { points: FollowerPoint[]; hint?: strin
           {hint && <span className="hint" style={{ marginLeft: 6 }}>{hint}</span>}
         </span>
       </div>
-      {has ? <div style={{ marginTop: 8 }}><Spark data={series} /></div> : <div className="note">{T("Instagram 연동·동기화 후 표시됩니다.")}</div>}
+      {has ? <div style={{ marginTop: 8 }}><TrendLine points={series.map((p) => ({ date: p.date, value: p.followers }))} gap={{ d: undefined, w: 13, m: 61 }[gran]} /></div> : <div className="note">{T("Instagram 연동·동기화 후 표시됩니다.")}</div>}
     </div>
   );
 }
 // 오디언스(성별·연령) 실데이터(audience_snapshots) 로드 훅
-type Aud = { female: number; ages: [string, number][]; countries: [string, number][]; cities: [string, number][] };
-const EMPTY_AUD: Aud = { female: -1, ages: [["13–17", 0], ["18–24", 0], ["25–34", 0], ["35–44", 0], ["45+", 0]], countries: [], cities: [] };
-function useAudience(creatorId?: string | null): Aud {
-  const [aud, setAud] = useState<Aud>(EMPTY_AUD);
+const EMPTY_AUD = audienceFromRow(null);
+function useAudience(creatorId?: string | null): AudienceView {
+  const [aud, setAud] = useState<AudienceView>(EMPTY_AUD);
   useEffect(() => { if (!creatorId) { setAud(EMPTY_AUD); return; } getAudience(creatorId).then(setAud).catch(() => setAud(EMPTY_AUD)); }, [creatorId]);
   return aud;
 }
-// 국가 코드 → 표시명(간단 매핑; 없으면 코드 그대로)
-const COUNTRY_LABEL: Record<string, string> = { JP: "일본", KR: "한국", US: "미국", TW: "대만", CN: "중국", TH: "태국", VN: "베트남", HK: "홍콩", ID: "인도네시아", PH: "필리핀", SG: "싱가포르", GB: "영국", FR: "프랑스", DE: "독일", CA: "캐나다", AU: "호주" };
+const hasAudience = (a?: AudienceView | null) => !!a && (a.female != null || a.ages.some((x) => x[1] > 0) || a.countries.length > 0);
 // 기본 제목(「브랜드 콘텐츠」「브랜드 콘텐츠 2」 등)을 화면 언어로 바꾸고,
 // 같은 크리에이터×브랜드×월에 2건 이상이면 「(1/2)」 번호를 붙인다. 저장된 제목은 그대로(표시만).
 const DEFAULT_TITLE_RE = /^(.+) (?:콘텐츠|コンテンツ)(?: (\d+))?$/;
@@ -110,25 +116,6 @@ function contentLabel(c: Content, all: Content[]): string {
   const seq = (x: Content) => +(x.product?.match(DEFAULT_TITLE_RE)?.[2] ?? 0);
   const group = all.filter((x) => sameSlot(x, c)).sort((a, b) => seq(a) - seq(b) || (a.sched?.upload ?? "9999").localeCompare(b.sched?.upload ?? "9999") || a.id.localeCompare(b.id));
   return group.length >= 2 ? `${base} (${group.indexOf(c) + 1}/${group.length})` : base;
-}
-// 국가/도시 상위 목록 렌더 (막대)
-function GeoList({ title, items }: { title: string; items: [string, number][] }) {
-  if (!items?.length) return null;
-  const max = Math.max(1, ...items.map((i) => i[1]));
-  return (
-    <div style={{ marginTop: 14 }}>
-      <div className="sec-h" style={{ margin: "0 0 8px" }}><h2>{title}</h2></div>
-      <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-        {items.map(([k, v]) => (
-          <div key={k} style={{ display: "grid", gridTemplateColumns: "90px 1fr 42px", gap: 8, alignItems: "center", fontSize: 12.5 }}>
-            <span style={{ whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{COUNTRY_LABEL[k] ? T(COUNTRY_LABEL[k]) : k}</span>
-            <div style={{ height: 8, background: "var(--surface-3)", borderRadius: 5, overflow: "hidden" }}><div style={{ height: "100%", width: `${v / max * 100}%`, background: "var(--accent)", borderRadius: 5 }} /></div>
-            <span className="num" style={{ textAlign: "right", color: "var(--muted)" }}>{v}%</span>
-          </div>
-        ))}
-      </div>
-    </div>
-  );
 }
 
 function Ring({ p, label }: { p: number; label: string }) {
@@ -501,7 +488,6 @@ function DRow({ k, v }: { k: string; v?: React.ReactNode }) {
 }
 function CreatorDetailModal({ creator: c, contents, onClose, onEdit, onSaved }: { creator: Creator; contents: Content[]; onClose: () => void; onEdit: () => void; onSaved?: () => void }) {
   const [tab, setTab] = useState<"info" | "insight">("info");
-  const [ai, setAi] = useState<{ t: string; s: string }[] | null>(null);
   const mine = contents.filter((x) => x.creatorName === c.name);
   const uploaded = mine.filter((x) => x.status === "uploaded");
   const totalViews = uploaded.reduce((s, x) => s + (x.views || 0), 0);
@@ -511,16 +497,6 @@ function CreatorDetailModal({ creator: c, contents, onClose, onEdit, onSaved }: 
   const pct = hasTrend ? ((series[series.length - 1] - series[0]) / series[0]) * 100 : 0;
   const ups = uploaded.filter((x) => x.views > 0);
   const avgEng = ups.length ? ups.reduce((s, x) => s + parseFloat(engRate(x)), 0) / ups.length : 0;
-  function runAI() {
-    const cards: { t: string; s: string }[] = [];
-    if (hasTrend) cards.push({ t: pct >= 15 ? T("성장 중") : T("성장 정체"), s: `+${pct.toFixed(0)}${T("% 성장.")}` });
-    if (ups.length) {
-      const best = [...ups].sort((a, b) => parseFloat(engRate(b)) - parseFloat(engRate(a)))[0];
-      cards.push({ t: T("베스트 콘텐츠"), s: `'${best.product}'${T("가 참여율")} ${engRate(best)}${T("로 최고. 유사 포맷 반복 추천.")}` });
-      cards.push({ t: T("활동 요약"), s: `${T("업로드")} ${ups.length}${T("건 · 평균 참여율")} ${avgEng.toFixed(1)}% · ${T("총 조회수")} ${fmt(totalViews)}` });
-    } else cards.push({ t: T("데이터 없음"), s: T("Instagram 연동·동기화 후 분석이 가능합니다.") });
-    setAi(cards);
-  }
   return (
     <Modal title={T("크리에이터 상세")} onClose={onClose} width={620}
       footer={<><button className="btn" onClick={onClose}>{T("닫기")}</button><button className="btn acc" onClick={onEdit}>{T("수정")}</button></>}>
@@ -559,17 +535,13 @@ function CreatorDetailModal({ creator: c, contents, onClose, onEdit, onSaved }: 
         <DRow k={T("오프라인 PR")} v={yen(c.rates.offline)} />
       </> : <>
         <div className="grid-kpi" style={{ marginBottom: 14 }}>
-          <Kpi lab={T("팔로워")} val={fmt(c.followers)} delta={hasTrend ? `${pct >= 0 ? "+" : ""}${pct.toFixed(1)}%` : undefined} dir={hasTrend ? (pct >= 0 ? "up" : "down") : undefined} spark={hasTrend ? series.map((v) => v / 1000) : undefined} />
+          <Kpi lab={T("팔로워")} val={fmt(c.followers)} delta={hasTrend ? `${pct >= 0 ? "+" : ""}${pct.toFixed(1)}%` : undefined} dir={hasTrend ? (pct >= 0 ? "up" : "down") : undefined} spark={recentRun(points)} />
           <Kpi lab={T("총 조회수")} val={ups.length ? fmt(totalViews) : "—"} />
           <Kpi lab={T("평균 참여율")} val={ups.length ? avgEng.toFixed(1) : "—"} unit={ups.length ? "%" : ""} />
           <Kpi lab={T("업로드")} val={uploaded.length} unit={T("건")} />
         </div>
         {hasTrend && <div style={{ marginBottom: 14 }}><FollowerTrend points={points} hint={c.handle} /></div>}
-        <div className="card pad" style={{ marginBottom: 14 }}>
-          <div className="sec-h" style={{ margin: "0 0 12px" }}><h2>✨ {T("AI 성장 코치")}</h2><button className="btn acc" onClick={runAI}>{T("분석 실행")}</button></div>
-          {!ai ? <div className="note">{T("'분석 실행'을 누르면 성장률·아카이브 콘텐츠를 분석해 피드백과 추천을 제공합니다.")}</div>
-            : ai.map((f, i) => <div key={i} className="ai-card"><span className="ic">★</span><div><div className="t">{f.t}</div><div className="s">{f.s}</div></div></div>)}
-        </div>
+        <div style={{ marginBottom: 14 }}><AutoSummary creator={c} /></div>
         <div className="sec-h" style={{ margin: "0 0 10px" }}><h2>{T("콘텐츠 아카이브")}</h2><span className="hint">{c.handle}</span></div>
         <ContentArchive contents={mine} showCreator={false} />
       </>}
@@ -999,10 +971,12 @@ type IgAcctDetail = {
   creator_id: string; status: string; expires_at?: string | null; last_synced_at?: string | null; ig_username?: string | null;
   fail_count?: number | null; last_error?: string | null; last_error_at?: string | null;
   backfill_done_at?: string | null; last_periodic_at?: string | null; last_account_month?: string | null; audience_error?: string | null; audience_error_at?: string | null;
+  last_recent_at?: string | null; last_daily_at?: string | null; daily_backfill_date?: string | null; daily_backfill_done?: boolean | null; last_story_at?: string | null; story_error?: string | null;
+  last_audience?: string | null; engaged_timeframe?: string | null;
 };
 type IgPending = { creator_id: string; ig_username?: string | null; registered_handle?: string | null; created_at?: string | null };
 type IgAttempt = { creator_id: string; started_at: string; finished_at?: string | null; result?: string | null; detail?: string | null; device?: string | null; messaging?: boolean | null };
-type IgDetail = { dbReady: boolean; collectReady: boolean; byCreator: Map<string, IgAcctDetail>; pending: Map<string, IgPending>; attempts: Map<string, IgAttempt>; attemptsReady: boolean } | null;
+type IgDetail = { dbReady: boolean; collectReady: boolean; v4Ready?: boolean; byCreator: Map<string, IgAcctDetail>; pending: Map<string, IgPending>; attempts: Map<string, IgAttempt>; attemptsReady: boolean } | null;
 function useIgDetail() {
   const [info, setInfo] = useState<IgDetail>(null);
   const load = useCallback(async () => {
@@ -1013,7 +987,7 @@ function useIgDetail() {
       const j = await res.json().catch(() => ({}));
       if (!res.ok) { setInfo(empty); return; }
       setInfo({
-        dbReady: !!j.dbReady, collectReady: !!j.collectReady,
+        dbReady: !!j.dbReady, collectReady: !!j.collectReady, v4Ready: !!j.v4Ready,
         byCreator: new Map((j.accounts ?? []).map((r: IgAcctDetail) => [r.creator_id, r])),
         pending: new Map((j.pending ?? []).map((r: IgPending) => [r.creator_id, r])),
         attempts: new Map((j.attempts ?? []).map((r: IgAttempt) => [r.creator_id, r])), attemptsReady: j.attemptsReady !== false,
@@ -1056,6 +1030,7 @@ function igErrText(raw?: string | null): { text: string; detail: string } | null
 function ConnTable({ creators }: { creators: Creator[] }) {
   const [, setTick] = useState(0);
   const [conn, setConn] = useState<Creator | null>(null);
+  const [colOf, setColOf] = useState<Creator | null>(null); // 수집 상세 창
   const [syncing, setSyncing] = useState<string>("");
   const [fConn, setFConn] = useState<"" | IgBucket | "mismatch" | "disc_fail">("");
   const { info: disc, reload: reloadDisc } = useDiscovery();
@@ -1203,11 +1178,12 @@ function ConnTable({ creators }: { creators: Creator[] }) {
     </div>
     {igd && !igd.dbReady && <div className="note" style={{ marginBottom: 12, fontSize: 12.5, color: "var(--warning)" }}>{T("DB 준비 필요: supabase/ig_insights_v2.sql 실행 전에는 오류 기록·계정명 불일치 확인이 표시되지 않습니다.")}</div>}
     {igd && !igd.attemptsReady && <div className="note" style={{ marginBottom: 12, fontSize: 12.5, color: "var(--warning)" }}>{T("DB 준비 필요: supabase/ig_connect_attempts.sql 실행 전에는 ‘마지막 연결 시도’가 표시되지 않습니다.")}</div>}
+    {igd?.collectReady && !igd.v4Ready && <div className="note" style={{ marginBottom: 12, fontSize: 12.5, color: "var(--warning)" }}>{T("DB 준비 필요: supabase/ig_insights_v4.sql 실행 전에는 계정 일별 지표와 수집 상세가 동작하지 않습니다.")}</div>}
     {igd?.dbReady && !igd.collectReady && <div className="note" style={{ marginBottom: 12, fontSize: 12.5, color: "var(--warning)" }}>{T("DB 준비 필요: supabase/ig_insights_v3.sql 실행 전에는 D+7·D+30, 월간 계정 지표, 과거분 채우기, 스크린샷 요청이 동작하지 않습니다.")}</div>}
     <div style={{ display: "flex", gap: 10, alignItems: "flex-start", flexWrap: "wrap", margin: "0 0 10px" }}>
       <div style={{ fontSize: 12, color: "var(--faint)", flex: "1 1 320px" }}>
         {T("연결 토큰은 매일 자동으로 연장됩니다. 끊김·미연결 CC에게는 ‘연결 링크 복사’로 링크를 보내 주세요 (CC 본인 계정으로 로그인해야 진행됩니다).")}
-        <br />{T("자동 수집: 1일·16일 최근 60일 게시물 · PR 게시물 D+7·D+30 · 매월 1일 지난달 계정 지표·팔로워 구성 · 과거분은 연결된 CC를 하루 1명씩 자동으로 채움")}
+        <br />{T("자동 수집(매일 04시): 최근 14일 게시물 · 계정 일별 지표(최근 3일) · PR 게시물 D+7·D+30 · 1일·16일 최근 60일 게시물 · 매월 1일 지난달 계정 지표·팔로워 구성 · 과거분은 남는 시간에. 계약종료 CC는 이미 올린 PR의 D+30까지만")}
       </div>
       {igd?.collectReady && <button className="btn acc" style={{ padding: "6px 11px", fontSize: 12 }} disabled={!!igFill} onClick={igBackfillAll}>
         {igFill && igFill.includes("/") ? `${T("채우는 중…")} ${igFill}` : T("연결된 CC 과거분 채우기 (계약일 이후)")}</button>}
@@ -1300,14 +1276,53 @@ function ConnTable({ creators }: { creators: Creator[] }) {
               : needLink && <button className="btn acc" style={{ padding: "6px 11px", fontSize: 12 }} onClick={() => copyConnectLink(c)}>{copiedId === c.id ? T("복사됨 ✓") : T("연결 링크 복사")}</button>}
             <RowMenu items={[
               fillOn && { label: igFill === c.id ? T("채우는 중…") : T("과거분 채우기"), disabled: !!igFill, onClick: () => igBackfill(c) },
+              fillOn && { label: T("수집 상세"), onClick: () => setColOf(c) },
               { label: bucketOf(c) === "none" ? T("연동하기") : T("재연동"), onClick: () => setConn(c) },
             ]} />
           </span></td></tr>);
       })}
     </tbody></table></div>
     {igd?.collectReady && <InsightShotAdmin creators={creators} />}
+    {colOf && <CollectModal creator={colOf} det={igd?.byCreator.get(colOf.id)} v4Ready={!!igd?.v4Ready} onClose={() => setColOf(null)} />}
     {conn && <ConnModal creator={conn} onClose={() => setConn(null)} onDone={() => setTick((t) => t + 1)} />}
   </>);
+}
+
+// 수집 상세 (연동 상태 화면 「⋯」): 종류별 마지막 수집일 + 일별 지표를 며칠 전까지 받을 수 있는지 시험
+function CollectModal({ creator: c, det, v4Ready, onClose }: { creator: Creator; det?: IgAcctDetail; v4Ready: boolean; onClose: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const [probe, setProbe] = useState<{ daysAgo: number; date: string; got: string[]; errors: string[] }[] | null>(null);
+  const latest = [det?.last_recent_at, det?.last_periodic_at].filter(Boolean).sort().at(-1);
+  const rows: [string, string | null, string][] = [
+    [T("게시물"), localDT(latest) ?? null, T("최근 14일은 매일, 최근 60일은 1일·16일")],
+    [T("일별"), localDT(det?.last_daily_at) ?? null, det?.daily_backfill_date ? `${T("과거분")} ${det.daily_backfill_date}~ ${det.daily_backfill_done ? T("완료") : T("진행 중")}` : T("매일 최근 3일을 다시 받음")],
+    [T("월간"), det?.last_account_month ?? null, T("매월 1일에 지난달분")],
+    [T("구성"), det?.last_audience ?? null, det?.engaged_timeframe ? T("반응한 사람 구성 포함") : T("반응한 사람 구성 없음 (반응이 적거나 미지원)")],
+    [T("스토리"), localDT(det?.last_story_at) ?? null, det?.story_error ? `${T("수집 실패")}: ${det.story_error.slice(0, 120)}` : T("6시간마다")],
+  ];
+  async function runProbe() {
+    setBusy(true);
+    try {
+      const res = await discFetch("/api/ig/sync", { method: "POST", body: JSON.stringify({ creatorId: c.id, mode: "daily_probe" }) });
+      const j = await res.json().catch(() => ({}));
+      if (res.ok) setProbe(j.days ?? []); else alert(j.error || res.status);
+    } catch (e) { alert((e as Error).message); }
+    setBusy(false);
+  }
+  return (<Modal title={`${withCode(c.name)} · ${T("수집 상세")}`} onClose={onClose} width={560}
+    footer={v4Ready ? <button className="btn" disabled={busy} onClick={runProbe}>{busy ? T("확인 중…") : T("일별 지표 조회 가능 기간 시험")}</button> : undefined}>
+    <table className="kv-table" style={{ width: "100%", fontSize: 13, borderCollapse: "collapse" }}><tbody>
+      {rows.map(([k, v, note]) => (<tr key={k} style={{ borderBottom: "1px solid var(--border)" }}>
+        <th style={{ textAlign: "left", padding: "9px 8px 9px 0", whiteSpace: "nowrap", fontWeight: 600 }}>{k}</th>
+        <td className="num" style={{ padding: "9px 8px", whiteSpace: "nowrap" }}>{v ?? "—"}</td>
+        <td style={{ padding: "9px 0", color: "var(--muted)", fontSize: 12, wordBreak: "break-word" }}>{note}</td></tr>))}
+    </tbody></table>
+    {probe && <div style={{ marginTop: 14, fontSize: 12.5 }}>
+      <b>{T("시험 결과 (저장하지 않음)")}</b>
+      {probe.map((p) => (<div key={p.daysAgo} style={{ padding: "4px 0", color: p.got.length ? "var(--ink)" : "var(--faint)", wordBreak: "break-word" }}>
+        <span className="num">{p.date}</span> ({p.daysAgo}{T("일 전")}) — {p.got.length ? p.got.join(", ") : p.errors[0] ? `${T("실패")}: ${p.errors[0].slice(0, 140)}` : T("값 없음")}</div>))}
+    </div>}
+  </Modal>);
 }
 
 // 스크린샷 예비 수단 — 운영진 화면: 입력 대기(업로드됨) / 미제출(건너뜀·기한 지남) / 요청 중
@@ -2357,68 +2372,6 @@ function CostTable({ creators }: { creators: Creator[] }) {
           <td className="num" style={{ fontWeight: 600 }}>{yen(c.rates.reels * (c.monthlyQuota ?? 0))}</td></tr>
       ))}
     </tbody></table></div>
-  </>);
-}
-
-/* 크리에이터 인사이트 + AI 코치 */
-function Insights({ creators, contents, onNav }: { creators: Creator[]; contents: Content[]; onNav?: (pane: string) => void }) {
-  const codeNum = (c: Creator) => { const m = c.code?.match(/\d+/); return m ? +m[0] : Infinity; };
-  const [showHidden, setShowHidden] = useState(false); // 종료·휴면 CC 기본 숨김
-  const allActives = creators.filter((c) => c.status === "active").sort((a, b) => codeNum(a) - codeNum(b) || a.name.localeCompare(b.name));
-  const hiddenN = allActives.filter((c) => isHiddenCreator(c)).length;
-  const [name, setName] = useState(() => (allActives.find((c) => !isHiddenCreator(c)) ?? allActives[0])?.name ?? "hina");
-  // 선택 중인 CC는 숨김 대상이어도 목록에 남김 (「(종료)」 표시)
-  const actives = showHidden ? allActives : allActives.filter((c) => !isHiddenCreator(c) || c.name === name);
-  const [ai, setAi] = useState<{ t: string; s: string }[] | null>(null);
-  const c = creators.find((x) => x.name === name)!;
-  const points = useFollowerSeries(c?.id);
-  const series = points.map((p) => p.followers);
-  const hasTrend = series.length > 1; // 팔로워 추이 실데이터 존재 여부
-  const pct = hasTrend ? ((series[series.length - 1] - series[0]) / series[0] * 100) : 0;
-  const aud = useAudience(c?.id);
-  const ups = contents.filter((x) => x.creatorName === name && x.status === "uploaded" && x.views > 0);
-  const totalViews = ups.reduce((s, x) => s + x.views, 0);
-  const avgEng = ups.length ? ups.reduce((s, x) => s + parseFloat(engRate(x)), 0) / ups.length : 0;
-  const hasReal = ups.length > 0; // 실제 콘텐츠 지표 존재 여부
-  const sel = { fontFamily: "var(--body)", fontSize: 13, padding: "8px 11px", borderRadius: 9, border: "1px solid var(--border-strong)", background: "var(--surface)", color: "var(--ink)", fontWeight: 500 } as const;
-  function runAI() {
-    const cards: { t: string; s: string }[] = [];
-    if (hasTrend) cards.push({ t: pct >= 15 ? T("성장 중") : T("성장 정체"), s: `+${pct.toFixed(0)}${T("% 성장.")}` });
-    if (ups.length) {
-      const best = [...ups].sort((a, b) => parseFloat(engRate(b)) - parseFloat(engRate(a)))[0];
-      cards.push({ t: T("베스트 콘텐츠"), s: `‘${best.product}’${T("가 참여율")} ${engRate(best)}${T("로 최고. 유사 포맷 반복 추천.")}` });
-      cards.push({ t: T("활동 요약"), s: `${T("업로드")} ${ups.length}${T("건 · 평균 참여율")} ${avgEng.toFixed(1)}% · ${T("총 조회수")} ${fmt(totalViews)}` });
-    } else cards.push({ t: T("데이터 없음"), s: T("Instagram 연동·동기화 후 분석이 가능합니다.") });
-    setAi(cards);
-  }
-  return (<>
-    <div className="filterbar"><select value={name} onChange={(e) => { setName(e.target.value); setAi(null); }}>{actives.map((x) => <option key={x.id} value={x.name}>{withCode(x.name)} · {x.handle}{hiddenSuffix(x)}</option>)}</select>
-      <HiddenToggle n={hiddenN} on={showHidden} onChange={setShowHidden} />
-      {c && isHiddenCreator(c) && <CreatorStateBadge c={c} small />}</div>
-    <div className="grid-kpi">
-      <Kpi lab={T("팔로워")} val={fmt(c.followers)} delta={hasTrend ? `${pct >= 0 ? "+" : ""}${pct.toFixed(1)}%` : undefined} dir={hasTrend ? (pct >= 0 ? "up" : "down") : undefined} spark={hasTrend ? series.map((v) => v / 1000) : undefined} />
-      <Kpi lab={T("총 조회수")} val={hasReal ? fmt(totalViews) : "—"} />
-      <Kpi lab={T("평균 참여율")} val={hasReal ? avgEng.toFixed(1) : "—"} unit={hasReal ? "%" : ""} /><Kpi lab={T("업로드")} val={ups.length} unit={T("건")} />
-    </div>
-    <div className="two">
-      <FollowerTrend points={points} hint={c.handle} />
-      <div className="card pad"><div className="sec-h" style={{ margin: "0 0 14px" }}><h2>{T("오디언스")}</h2></div>
-        {!hasReal || aud.female < 0 ? <div className="note">{T("오디언스 데이터는 Instagram 인사이트 연동 후 표시됩니다.")}</div> : <>
-          <div className="donut-wrap"><Donut pct={aud.female} label={T("여성")} /><div className="legend"><div className="it"><span className="sw" style={{ background: "var(--accent)" }} />{T("여성")} <b className="num">{aud.female}%</b></div><div className="it"><span className="sw" style={{ background: "var(--surface-3)" }} />{T("남성")} <b className="num">{100 - aud.female}%</b></div></div></div>
-          <div className="sec-h" style={{ margin: "18px 0 8px" }}><h2>{T("연령대")}</h2></div>
-          <Bars items={aud.ages} />
-          <GeoList title={T("국가")} items={aud.countries} />
-          <GeoList title={T("도시")} items={aud.cities} />
-        </>}
-      </div>
-    </div>
-    <div className="card pad" style={{ marginTop: 18 }}>
-      <div className="sec-h" style={{ margin: "0 0 12px" }}><h2>✨ {T("AI 성장 코치")}</h2><button className="btn acc" onClick={runAI}>{T("분석 실행")}</button></div>
-      {!ai ? <div className="note">{T("‘분석 실행’을 누르면 성장률·아카이브 콘텐츠를 분석해 피드백과 추천을 제공합니다.")}</div>
-        : ai.map((f, i) => <div key={i} className="ai-card"><span className="ic">★</span><div><div className="t">{f.t}</div><div className="s">{f.s}</div></div></div>)}
-    </div>
-    <div className="sec-h" style={{ marginTop: 22 }}><h2>{withCode(name)} {T("콘텐츠 아카이브")}</h2><span className="hint">{T("이 크리에이터의 SNS 콘텐츠")}</span></div>
-    <ContentArchive contents={contents.filter((x) => x.creatorName === name)} showCreator={false} compact limit={8} onMore={onNav ? () => onNav("a-archive") : undefined} />
   </>);
 }
 
@@ -4361,8 +4314,7 @@ export function CreatorView({ pane, d, scope, month = defaultMonth(), onNav }: {
     const cr = d.creators.find((x) => x.name === me)!;
     const monthViews = mine.filter((c) => c.views).reduce((s, c) => s + c.views, 0);
     const series = myFollowerPoints.map((p) => p.followers);
-    const hasTrend = series.length > 1;
-    const aud = myAudience;
+      const aud = myAudience;
     const maxAge = Math.max(1, ...aud.ages.map((a) => a[1]));
     const ups2 = mine.filter((c) => c.status === "uploaded" && c.views > 0);
     const avgSave = ups2.length ? (ups2.reduce((s, c) => s + (c.saves / c.views * 100), 0) / ups2.length).toFixed(1) : "0";
@@ -4374,7 +4326,7 @@ export function CreatorView({ pane, d, scope, month = defaultMonth(), onNav }: {
       <InsightShotRequests contents={mine} />
       <MonthTasks d={d} me={me} mine={mine} month={month} rem={rem} onNav={onNav} />
       <div className="grid-kpi">
-        <Kpi lab={T("팔로워")} val={fmt(cr?.followers ?? 0)} spark={hasTrend ? series.map((v) => v / 1000) : undefined} />
+        <Kpi lab={T("팔로워")} val={fmt(cr?.followers ?? 0)} spark={recentRun(myFollowerPoints)} />
         <Kpi lab={T("이번 달 조회")} val={hasReal ? fmt(monthViews) : "—"} />
         <Kpi lab={T("평균 저장률")} val={hasReal ? avgSave : "—"} unit={hasReal ? "%" : ""} />
         <Kpi lab={T("업로드")} val={mine.filter((c) => c.status === "uploaded").length} unit={T("건")} />
@@ -4383,11 +4335,8 @@ export function CreatorView({ pane, d, scope, month = defaultMonth(), onNav }: {
         <FollowerTrend points={myFollowerPoints} hint={cr?.handle} />
         <div className="card pad">
           <div className="sec-h" style={{ margin: "0 0 14px" }}><h2>{T("오디언스 · 성별")}</h2></div>
-          {!hasReal || aud.female < 0 ? <div className="note">{T("오디언스 데이터는 Instagram 인사이트 연동 후 표시됩니다.")}</div> : <>
-            <div className="donut-wrap"><Donut pct={aud.female} label={T("여성")} />
-              <div className="legend"><div className="it"><span className="sw" style={{ background: "var(--accent)" }} />{T("여성")} <b className="num">{aud.female}%</b></div>
-                <div className="it"><span className="sw" style={{ background: "var(--surface-3)" }} />{T("남성")} <b className="num">{100 - aud.female}%</b></div></div>
-            </div>
+          {!hasAudience(aud) ? <div className="note">{T("오디언스 데이터는 Instagram 인사이트 연동 후 표시됩니다.")}</div> : <>
+            <GenderSplit aud={aud} />
             <div className="sec-h" style={{ margin: "18px 0 8px" }}><h2>{T("연령대")}</h2></div>
             <div className="bars">{aud.ages.map(([l, v]) => (<div className="bar" key={l}><span>{l}</span><div className="track"><div className="fill" style={{ width: `${v / maxAge * 100}%` }} /></div><span className="pct">{v}%</span></div>))}</div>
             <GeoList title={T("국가")} items={aud.countries} />
@@ -4420,8 +4369,8 @@ export function CreatorView({ pane, d, scope, month = defaultMonth(), onNav }: {
 
 // ah!channel 에디터 전용 뷰 — 미디어(IG) 대시보드 + PR 안건 (우리 관리자와 deals 연동)
 type AhDeal = { id: string; prNo: string | null; title: string; client: string | null; step: number; fee: number | null; tax: number | null; dueDate: string | null; uploadDate: string | null; receivedDate: string | null; createdAt: string | null; brief: string | null; shareUrl: string | null; invoiced: boolean; paidOn: string | null; paymentConfirmed: boolean };
-type AhContent = { id: string; caption: string; permalink: string | null; thumbnailUrl: string | null; publishedAt: string | null; views: number; likes: number; comments: number; saved: number; shares: number; reach: number };
-type AhMedia = { connected: boolean; name: string; handle: string | null; kpi: { followers: number; impressions: number; reach: number; newFollowers: number; contentCount: number }; followerSeries: { date: string; followers: number }[]; weeklyGrowth: { week: string; delta: number; pct: number }[]; audience: { female: number; ages: [string, number][]; countries: [string, number][]; cities: [string, number][] }; contents: AhContent[] };
+type AhContent = { id: string; caption: string; permalink: string | null; thumbnailUrl: string | null; publishedAt: string | null; views: number | null; likes: number | null; comments: number | null; saved: number | null; shares: number | null; reach: number | null };
+type AhMedia = { connected: boolean; name: string; handle: string | null; kpi: { followers: number | null; impressions: number | null; reach: number | null; newFollowers: number | null; contentCount: number }; followerSeries: { date: string; followers: number }[]; weeklyGrowth: { week: string; delta: number; pct: number }[]; audience: AudienceView; contents: AhContent[] };
 const ahNf = (n?: number | null) => n == null ? "—" : n >= 1000000 ? (n / 1000000).toFixed(1).replace(/\.0$/, "") + "M" : n >= 1000 ? (n / 1000).toFixed(1).replace(/\.0$/, "") + "K" : String(n);
 export function AhChannelView({ pane, month = defaultMonth(), onNav }: { pane: string; session?: { email: string; scope: string }; month?: string; onNav?: (p: string) => void }) {
   const [deals, setDeals] = useState<AhDeal[] | null>(null);
@@ -4477,16 +4426,14 @@ export function AhChannelView({ pane, month = defaultMonth(), onNav }: { pane: s
   // 오디언스
   if (pane === "ah-audience") {
     const au = media?.audience;
-    const has = au && (au.female > 0 || (au.ages || []).some((a) => a[1] > 0) || (au.countries || []).length);
+    const has = hasAudience(au);
     return (
       <div className="grid">
         <div className="sec-h" style={{ marginTop: 0 }}><h2>{T("오디언스")}</h2></div>
         {!has ? <div className="placeholder">{T("Instagram 연동·동기화 후 표시됩니다.")}</div> : <>
           <div className="card pad">
             <div className="sec-h" style={{ margin: "0 0 8px" }}><h2>{T("성별")}</h2></div>
-            <div style={{ display: "flex", gap: 16, fontSize: 14 }}>
-              <div>♀ {T("여성")} <b>{au!.female}%</b></div><div>♂ {T("남성")} <b>{100 - au!.female}%</b></div>
-            </div>
+            <GenderSplit aud={au!} />
           </div>
           <GeoList title={T("연령")} items={au!.ages} />
           <GeoList title={T("국가")} items={au!.countries} />
@@ -4593,19 +4540,22 @@ function AhRegisterModal({ onClose, onSaved, authHeader }: { onClose: () => void
 }
 
 function AhContentModal({ c, onClose }: { c: AhContent; onClose: () => void }) {
-  const nf = (n: number) => n.toLocaleString();
-  const rate = (a: number, b: number) => b > 0 ? +(a / b).toFixed(3) : 0;
-  const saveRate = rate(c.saved, c.reach || c.views);
-  const engRate = rate(c.likes + c.comments + c.saved + c.shares, c.reach || c.views);
-  const reachRate = c.views > 0 ? rate(c.reach, c.views) : 0;
+  // 값이 없는 지표는 0이 아니라 「—」. 비율도 필요한 값이 모두 있을 때만 계산
+  const nf = (n: number | null) => n == null ? "—" : n.toLocaleString();
+  const rate = (a: number | null, b: number | null) => a != null && b ? +(a / b).toFixed(3) : null;
+  const base = c.reach || c.views;
+  const saveRate = rate(c.saved, base);
+  const engSum = [c.likes, c.comments, c.saved, c.shares].every((x) => x == null) ? null : (c.likes ?? 0) + (c.comments ?? 0) + (c.saved ?? 0) + (c.shares ?? 0);
+  const engRate = rate(engSum, base);
+  const reachRate = rate(c.reach, c.views);
   const good: string[] = [], bad: string[] = [], tip: string[] = [];
-  if (c.views >= 300000) good.push(T("높은 조회수 · 高い表示数"));
-  if (saveRate >= 0.01) good.push(T("저장률 높음(정보성 소비) · 保存率高い"));
-  if (engRate >= 0.03) good.push(T("참여율 양호 · エンゲージ良好"));
-  if (c.comments < 10) bad.push(T("댓글 적음 · コメント少なめ"));
-  if (saveRate < 0.005) bad.push(T("저장 유도 약함 · 保存誘導が弱い"));
+  if ((c.views ?? 0) >= 300000) good.push(T("높은 조회수 · 高い表示数"));
+  if (saveRate != null && saveRate >= 0.01) good.push(T("저장률 높음(정보성 소비) · 保存率高い"));
+  if (engRate != null && engRate >= 0.03) good.push(T("참여율 양호 · エンゲージ良好"));
+  if (c.comments != null && c.comments < 10) bad.push(T("댓글 적음 · コメント少なめ"));
+  if (saveRate != null && saveRate < 0.005) bad.push(T("저장 유도 약함 · 保存誘導が弱い"));
   if (!good.length) good.push(T("표준 범위 · 標準範囲"));
-  tip.push(saveRate >= 0.01 ? T("저장 유도 포맷 유지 · 保存型維持") : T("저장 유도 요소 강화 · 保存要素を強化"));
+  tip.push(saveRate != null && saveRate >= 0.01 ? T("저장 유도 포맷 유지 · 保存型維持") : T("저장 유도 요소 강화 · 保存要素を強化"));
   const cell = (lab: string, val: string) => (<div style={{ padding: "12px 14px", borderRight: "1px solid var(--border)", borderBottom: "1px solid var(--border)" }}><div style={{ fontSize: 11.5, color: "var(--faint)" }}>{lab}</div><div style={{ fontSize: 18, fontWeight: 800, marginTop: 2 }}>{val}</div></div>);
   return (
     <Modal title={c.caption || T("콘텐츠")} onClose={onClose} width={680}
@@ -4614,7 +4564,7 @@ function AhContentModal({ c, onClose }: { c: AhContent; onClose: () => void }) {
       <div style={{ marginTop: 12, display: "grid", gridTemplateColumns: "1fr 1fr 1fr", border: "1px solid var(--border)", borderRadius: 10, overflow: "hidden" }}>
         {cell(T("조회수 表示"), nf(c.views))}{cell(T("도달 リーチ"), nf(c.reach))}{cell(T("좋아요 いいね"), nf(c.likes))}
         {cell(T("저장 保存"), nf(c.saved))}{cell(T("댓글 コメント"), nf(c.comments))}{cell(T("공유 シェア"), nf(c.shares))}
-        {cell(T("저장률 保存率"), String(saveRate))}{cell(T("참여율 エンゲージ"), String(engRate))}{cell(T("도달률 リーチ率"), String(reachRate))}
+        {cell(T("저장률 保存率"), String(saveRate ?? "—"))}{cell(T("참여율 エンゲージ"), String(engRate ?? "—"))}{cell(T("도달률 リーチ率"), String(reachRate ?? "—"))}
       </div>
       <div style={{ marginTop: 14, background: "var(--surface-2)", borderRadius: 10, padding: 14 }}>
         <div style={{ fontWeight: 800, fontSize: 13, marginBottom: 8 }}>✦ {T("AI 자동 분석")} <span style={{ fontSize: 11, color: "var(--faint)", fontWeight: 500 }}>{T("규칙 기반 · ルール")}</span></div>
