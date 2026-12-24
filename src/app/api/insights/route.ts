@@ -1,17 +1,17 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { requireActiveAdmin } from "@/lib/auth/requireAdminApi";
+import { requireInsightViewer } from "@/lib/auth/requireInsightViewer";
 import { jstToday } from "@/lib/ig/collect";
 import { buildCreator, compareRow, periodRange, PERIODS, type PeriodKey } from "@/lib/insights/calc";
 import { loadRaw } from "@/lib/insights/load";
 
-// 크리에이터 인사이트 (운영진 전용). 원본 지표가 아니라 계산한 결과만 보냄. 금액은 다루지 않음.
+// 크리에이터 인사이트 (운영진 + 인사이트 열람자). 원본 지표가 아니라 계산한 결과만 보냄. 금액은 다루지 않음.
 // GET ?view=compare&period=7d            → { rows: CC별 한 줄 }
 // GET ?view=creator&creatorId=…&period=7d → { data: CC 1명 상세 }
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
 export async function GET(req: NextRequest) {
-  const auth = await requireActiveAdmin(req);
+  const auth = await requireInsightViewer(req);
   if ("error" in auth) return NextResponse.json({ error: auth.error }, { status: auth.status });
   const q = new URL(req.url).searchParams, key = (q.get("period") ?? "7d") as PeriodKey, id = q.get("creatorId");
   if (!PERIODS.includes(key) || (q.get("view") !== "compare" && !id)) return NextResponse.json({ error: "bad request" }, { status: 400 });

@@ -14,6 +14,8 @@ import { splitBrands } from "./BrandSelect";
 import { splitCreators, hideReason } from "@/lib/creatorState";
 import { getContractSummary } from "@/lib/contractRegistry/client";
 import type { ContractAlert } from "@/lib/contractRegistry/types";
+import { getViewerCreators } from "@/lib/insightViewer/client";
+import type { Creator } from "@/lib/types";
 
 type NavItem = [string, string];               // [key, 중분류 라벨]
 type NavGroup = { group: string; items: NavItem[] }; // group="" 이면 대분류 헤더 없이 단독 노출
@@ -56,7 +58,12 @@ const TAB_NAV: Record<string, NavItem[]> = {
 const TAB_PARENT: Record<string, string> = { "a-deals-ah": "a-deals", "a-pr-inbox": "a-deals", "c-revenue": "c-deals", "c-calendar": "c-todo" };
 // 契約管理: 계약 열람자 3명에게만 메뉴를 붙임 (그 외 계정은 메뉴·해시 이동 모두 없음)
 const CONTRACT_NAV: NavGroup = { group: "계약", items: [["a-contracts", "계약 관리"]] };
+// 인사이트 열람자(insight_viewers)로 등록된 ah!channel 계정에만 붙는 메뉴 (요청서 ⑧). 그 외 계정은 메뉴·해시 이동 모두 없음
+const INSIGHT_NAV: NavGroup = { group: "크리에이터", items: [["ah-insights", "크리에이터 인사이트"], ["ah-feedback", "CC 피드백"]] };
+const isInsightPane = (pane: string) => INSIGHT_NAV.items.some(([k]) => k === pane);
+// viewer: 운영진이면 계약 열람자, ah!channel이면 인사이트 열람자
 const navGroups = (role: string, viewer: boolean): NavGroup[] => {
+  if (role === "ahchannel" && viewer) return [...NAV[role], INSIGHT_NAV];
   if (role !== "admin" || !viewer) return NAV[role];
   const g = [...NAV[role]]; g.splice(g.length - 1, 0, CONTRACT_NAV); return g;
 };
@@ -93,6 +100,7 @@ const BOT_NAV: Record<string, { key: string; label: string; icon: string }[]> = 
     { key: "ah-deals", label: "PR 안건", icon: "📥" },
   ],
 };
+const botNav = (role: string, viewer: boolean) => [...(BOT_NAV[role] ?? []), ...(role === "ahchannel" && viewer ? [{ key: "ah-insights", label: "인사이트", icon: "📊" }] : [])];
 // 표가 있는 관리자 화면의 PC 폭 (휴대폰은 그대로)
 // - 제작 일정: 폭 제한 없음 (content-wide)
 // - PR 안건·ah!channel PR 안건·의뢰사 관리·브랜드 관리·연동 상태: 최대 1440px 가운데 정렬, 표는 내용 폭만큼 (content-mid)
@@ -135,6 +143,8 @@ export function AppShell({ session, onLogout, contractsPage }: { session: Sessio
   const [pane, setPane] = useState(contractsPage ? "a-contracts" : flatNav(session.role)[0][0]);
   // 계약 열람자 여부 (null = 확인 중). 열람자면 CC 보수·계약 알림도 함께 받음
   const [cViewer, setCViewer] = useState<boolean | null>(session.role === "admin" ? null : false);
+  // 인사이트 열람 권한이 있는 ah!channel 계정이면 CC 목록, 아니면 null
+  const [insCreators, setInsCreators] = useState<Creator[] | null>(null);
   const [cAlerts, setCAlerts] = useState<ContractAlert[]>([]);
   const [lang, setLang] = useState<Lang>("ja"); // 기본 언어: 일본어 (한국어로 전환 가능)
   const [theme, setTheme] = useState<string>("");
@@ -154,7 +164,7 @@ export function AppShell({ session, onLogout, contractsPage }: { session: Sessio
   useEffect(() => { try { setShowHidden(localStorage.getItem("creatoros.showHidden") === "1"); } catch { } }, []);
   function toggleHidden() { setShowHidden((v) => { try { localStorage.setItem("creatoros.showHidden", v ? "0" : "1"); } catch { } return !v; }); }
   const effRole = viewAs ? viewAs.role : session.role;
-  const isViewer = cViewer === true && !viewAs;
+  const isViewer = (session.role === "ahchannel" ? !!insCreators : cViewer === true) && !viewAs;
   const effScope = viewAs ? viewAs.scope : session.role === "brand" ? brandSel : session.scope;
 
   // 화면 전환 → URL 해시 반영 (공유 가능한 링크)
@@ -188,7 +198,12 @@ export function AppShell({ session, onLogout, contractsPage }: { session: Sessio
     setReloading(true);
     try {
       // ah!channel 에디터는 내부 bundle을 로드하지 않음(전용 API로 격리). 빈 번들로 게이트 통과.
-      if (session.role === "ahchannel") { setD({ brands: [], creators: [], contents: [], deals: [], contracts: [], assignments: [] }); setReloadN((n) => n + 1); return; }
+      if (session.role === "ahchannel") {
+        setD({ brands: [], creators: [], contents: [], deals: [], contracts: [], assignments: [] }); setReloadN((n) => n + 1);
+        const cc = await getViewerCreators(); // 권한이 없거나 SQL 실행 전이면 null → 지금 화면 그대로
+        setInsCreators(cc); if (!cc) setPane((p) => (isInsightPane(p) ? "ah-dash" : p));
+        return;
+      }
       const api = getData();
       // 통합 페치(bundle)로 중복 조회 제거 + 요청 수 축소. 미지원 provider는 개별 메서드로 폴백.
       let b: Bundle;
@@ -366,11 +381,11 @@ export function AppShell({ session, onLogout, contractsPage }: { session: Sessio
             : effRole === "admin" && pane === "a-contracts" ? (isViewer ? <ContractRegistry key={reloadN} creators={d.creators.filter((c) => c.category !== "media")} onForbidden={() => setCViewer(false)} /> : <div className="placeholder">불러오는 중…</div>)
             : effRole === "admin" ? <AdminView key={reloadN} pane={pane} d={d} month={month} email={session.email} onNav={go} contractAlerts={isViewer ? cAlerts : undefined} />
             : effRole === "brand" ? <BrandView key={reloadN} pane={pane} d={d} scope={effScope} scopes={viewAs ? undefined : myBrands} month={month} />
-            : effRole === "ahchannel" ? <AhChannelView key={reloadN} pane={pane} session={{ email: session.email, scope: session.scope }} month={month} onNav={go} />
+            : effRole === "ahchannel" ? <AhChannelView key={reloadN} pane={pane} session={{ email: session.email, scope: session.scope }} month={month} onNav={go} viewerCreators={insCreators} />
             : <CreatorView key={reloadN} pane={pane} d={d} scope={effScope} month={month} onNav={go} />}
         </div>
         <nav className="botnav">
-          {(BOT_NAV[effRole] ?? []).map((it) => (
+          {botNav(effRole, isViewer).map((it) => (
             <button key={it.key} className={`botnav-item ${navActive === it.key || (it.key === MORE_KEY && navOpen) ? "active" : ""}`} onClick={() => it.key === MORE_KEY ? setNavOpen(true) : go(it.key)}>
               <span className="bi">{it.icon}</span><span className="bl">{t(it.label, lang)}</span>
             </button>

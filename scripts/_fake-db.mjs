@@ -12,7 +12,7 @@ export function fakeDb(tables, opts = {}) {
       if (opts.missingTables?.includes(t)) return { data: null, error: { message: `relation "${t}" does not exist` } };
       const m = miss(st.op === "select" ? st.cols : st.val); if (m) return { data: null, error: { message: `column ${t}.${m} does not exist` } };
       const hit = () => rows.filter((r) => st.filters.every((f) => f(r)));
-      calls.push({ t, op: st.op, val: st.val });
+      calls.push({ t, op: st.op, val: st.val, cols: st.cols });
       if (st.op === "select") {
         let out = hit().map((r) => ({ ...r }));
         for (const [k, asc] of [...st.order].reverse()) out.sort((a, b) => (a[k] < b[k] ? -1 : a[k] > b[k] ? 1 : 0) * (asc ? 1 : -1));
@@ -22,17 +22,19 @@ export function fakeDb(tables, opts = {}) {
       if (st.op === "update") {
         const target = hit();
         for (const k of uniq[t] ?? []) if (st.val[k] != null && rows.some((r) => r[k] === st.val[k] && !target.includes(r))) return { data: null, error: { message: `duplicate key ${k}` } };
-        for (const r of target) Object.assign(r, st.val); return { data: null, error: null };
+        opts.beforeUpdate?.(t); const still = hit(); // beforeUpdate: 읽은 뒤 저장 직전에 다른 사람이 바꾼 상황
+        for (const r of still) Object.assign(r, st.val); return { data: st.ret ? still.map((r) => ({ ...r })) : null, error: null };
       }
-      const keys = (st.conflict ?? "id").split(","); let last = null;
+      const keys = (st.conflict ?? "id").split(","); let last = null; const added = [];
+      if (st.op === "insert" && opts.unique?.[t] && [].concat(st.val).some((v) => rows.some((r) => opts.unique[t].every((k) => r[k] === v[k])))) return { data: null, error: { code: "23505", message: "duplicate key" } };
       for (const v of [].concat(st.val)) {
         const ex = st.op === "upsert" && rows.find((r) => keys.every((k) => v[k] != null && r[k] === v[k]));
-        if (ex) { if (!st.ignore) Object.assign(ex, v); } else rows.push(last = { id: `new${++seq}`, ...v });
+        if (ex) { if (!st.ignore) Object.assign(ex, v); } else { rows.push(last = { id: `new${++seq}`, ...v }); added.push(last); }
       }
-      return { data: st.single ? last && { ...last } : null, error: null };
+      return { data: st.single ? last && { ...last } : st.ret ? added.map((r) => ({ ...r })) : null, error: null };
     };
     const q = {
-      select(c = "*") { st.cols = c; return q; }, update(v) { st.op = "update"; st.val = v; return q; }, insert(v) { st.op = "insert"; st.val = v; return q; },
+      select(c = "*") { st.cols = c; if (st.op !== "select") st.ret = true; return q; }, update(v) { st.op = "update"; st.val = v; return q; }, insert(v) { st.op = "insert"; st.val = v; return q; },
       upsert(v, o = {}) { st.op = "upsert"; st.val = v; st.conflict = o.onConflict; st.ignore = o.ignoreDuplicates; return q; },
       eq(k, v) { st.filters.push((r) => r[k] === v); return q; }, neq(k, v) { st.filters.push((r) => r[k] !== v); return q; },
       in(k, v) { st.filters.push((r) => v.includes(r[k])); return q; }, is(k, v) { st.filters.push((r) => (r[k] ?? null) === v); return q; },

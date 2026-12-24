@@ -176,12 +176,13 @@ export async function updateDealSchedule(id: string, sched: Record<string, strin
   if (error) throw error;
 }
 // 첨부파일 업로드 → 공개 URL 반환 (attachments 버킷)
+// upsert(덮어쓰기)를 쓰면 저장소가 「목록 조회」 권한까지 요구해서, 조회를 관리자로 제한하면 브랜드 업로드가 막힘 → 항상 새 이름으로 새 파일만 올림
 export async function uploadAttachment(file: File, prefix = "invoice"): Promise<string> {
   if (!isDb()) return "";
   const sb = getSupabase();
   const safe = file.name.replace(/[^a-zA-Z0-9._-]/g, "_");
-  const path = `${prefix}/${Math.round((Date.now?.() ?? 0))}_${safe}`;
-  const { error } = await sb.storage.from("attachments").upload(path, file, { upsert: true });
+  const path = `${prefix}/${Date.now()}_${Math.random().toString(36).slice(2, 10)}_${safe}`;
+  const { error } = await sb.storage.from("attachments").upload(path, file, { upsert: false });
   if (error) throw error;
   return sb.storage.from("attachments").getPublicUrl(path).data.publicUrl;
 }
@@ -427,31 +428,6 @@ export async function addOrientSheet(brandName: string, yearMonth: string, title
 export async function deleteOrientSheet(id: string): Promise<void> {
   if (!isDb()) return;
   const { error } = await getSupabase().from("orient_sheets").delete().eq("id", id);
-  if (error) throw error;
-}
-
-// CC 피드백 (creator_feedback) — 크리에이터×월별
-export interface FeedbackAttachment { url: string; name: string }
-export async function getFeedback(creatorName: string, yearMonth: string, creators: Creator[]): Promise<string> {
-  if (!isDb()) return "";
-  const cid = creators.find((c) => c.name === creatorName)?.id; if (!cid) return "";
-  const { data } = await getSupabase().from("creator_feedback").select("body").eq("creator_id", cid).eq("year_month", yearMonth).maybeSingle();
-  return data?.body ?? "";
-}
-// 본문 + 첨부(인사이트 캡쳐 등) 함께 조회 — REQ-010
-export async function getFeedbackFull(creatorName: string, yearMonth: string, creators: Creator[]): Promise<{ body: string; attachments: FeedbackAttachment[] }> {
-  if (!isDb()) return { body: "", attachments: [] };
-  const cid = creators.find((c) => c.name === creatorName)?.id; if (!cid) return { body: "", attachments: [] };
-  const { data } = await getSupabase().from("creator_feedback").select("body, attachments").eq("creator_id", cid).eq("year_month", yearMonth).maybeSingle();
-  return { body: data?.body ?? "", attachments: Array.isArray(data?.attachments) ? data!.attachments : [] };
-}
-export async function saveFeedback(creatorName: string, yearMonth: string, body: string, creators: Creator[], attachments?: FeedbackAttachment[]): Promise<void> {
-  if (!isDb()) return;
-  const cid = creators.find((c) => c.name === creatorName)?.id; if (!cid) throw new Error("creator not found");
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const row: any = { creator_id: cid, year_month: yearMonth, body, updated_at: new Date().toISOString() };
-  if (attachments) row.attachments = attachments;
-  const { error } = await getSupabase().from("creator_feedback").upsert(row, { onConflict: "creator_id,year_month" });
   if (error) throw error;
 }
 
