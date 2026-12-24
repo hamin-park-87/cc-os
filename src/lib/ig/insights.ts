@@ -1,6 +1,6 @@
 // Instagram API with Instagram Login — 인사이트 조회 (Meta 공식 지표 기준)
 // - 지원 안 되는 지표는 오류로 멈추지 않고 null (빈 응답 = 0 아님)
-// - 폐지 지표(impressions·plays 등)는 쓰지 않음. 스토리는 수집하지 않음.
+// - 폐지 지표(impressions·plays 등)는 쓰지 않음. 스토리는 stories.ts.
 import { igGet, IgApiError } from "@/lib/ingest/meta";
 import type { ReelRaw } from "@/lib/ingest/provider";
 import { classifyError } from "./health";
@@ -59,7 +59,7 @@ function readValues(j: any): Record<string, number> {
   }
   return v;
 }
-const isMetricError = (e: unknown) => e instanceof IgApiError && (e.code === 100 || /metric/i.test(e.message));
+export const isMetricError = (e: unknown) => e instanceof IgApiError && (e.code === 100 || /metric/i.test(e.message));
 
 export async function fetchMediaMetrics(token: string, m: { igMediaId: string; productType?: string; mediaType?: string }): Promise<MediaMetrics> {
   const isReel = m.productType === "REELS";
@@ -104,7 +104,7 @@ export function monthRange(month: string) {
   return { since: String(Math.floor(start / 1000)), until: String(Math.floor(until / 1000)) };
 }
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-function breakdownMap(row: any): Record<string, number> {
+export function breakdownMap(row: any): Record<string, number> {
   const out: Record<string, number> = {};
   for (const r of (row?.total_value?.breakdowns?.[0]?.results ?? [])) if (typeof r.value === "number") out[String((r.dimension_values ?? [])[0] ?? "").toUpperCase()] = r.value;
   return out;

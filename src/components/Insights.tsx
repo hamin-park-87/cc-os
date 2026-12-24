@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { Content, Creator } from "@/lib/types";
 import { buildCreator, compareRow, periodRange, type CompareRow, type Period, type CreatorInsight, type MonthView, type PeriodKey, type PostStats, type PostView, type SummaryItem } from "@/lib/insights/calc";
-import { fmt, withCode } from "@/lib/format";
+import { fmt, localDT, withCode } from "@/lib/format";
 import { isHiddenCreator } from "@/lib/creatorState";
 import { getSupabase, supabaseConfigured } from "@/lib/supabase/client";
 import { getLang, T } from "@/lib/i18n";
@@ -118,6 +118,7 @@ function Detail({ creators, c, period }: { creators: Creator[]; c: Creator; peri
     <Ranking d={d} hint={cur} />
     <PrCompare d={d} hint={cur} />
     <AudienceCard d={d} />
+    <StoryCard d={d} />
   </>);
 }
 
@@ -225,6 +226,18 @@ function AudienceCard({ d }: { d: CreatorInsight }) {
       {!d.connected ? <NeedConnect /> : !a ? <div className="note">{T("팔로워 구성 데이터가 아직 없어요.")}</div> : <><GenderSplit aud={a} /><div className="ins-h3">{T("연령대")}</div><Bars items={a.ages} /><GeoList title={T("국가")} items={a.countries} /><GeoList title={T("도시")} items={a.cities} /></>}</div>
     <div className="card pad"><div className="sec-h" style={{ margin: "0 0 14px" }}><h2>{T("반응한 사람 구성")}</h2><span className="hint num">{e ? `${e.date} · ${T(e.timeframe === "this_week" ? "최근 7일" : "최근 30일")}` : ""}</span></div>
       {!d.connected ? <NeedConnect /> : !e ? <div className="note">{T("반응한 사람 구성이 아직 없어요. 반응이 적으면(100건 미만) 인스타가 값을 주지 않습니다.")}</div> : <><GenderSplit aud={e} basis="성별이 확인된 사람 기준" /><div className="ins-h3">{T("연령대")}</div><Bars items={e.ages} /></>}</div>
+  </div>);
+}
+
+// 최근 스토리 (숫자만). 받은 스토리가 없으면 칸을 만들지 않음
+function StoryCard({ d }: { d: CreatorInsight }) {
+  if (!d.stories.length) return null;
+  const cols: [string, (s: CreatorInsight["stories"][number]) => number | null][] = [["조회수", (s) => s.views], ["도달", (s) => s.reach], ["공유", (s) => s.shares], ["프로필 방문", (s) => s.profile_visits], ["팔로우", (s) => s.follows], ["다음으로", (s) => s.tap_forward], ["되돌려 봄", (s) => s.tap_back], ["나감", (s) => s.tap_exit], ["다음 계정으로", (s) => s.swipe_forward]];
+  const when = (s: CreatorInsight["stories"][number]) => localDT(s.postedAt) ?? "—";
+  return (<div className="card pad ins-sec"><div className="sec-h" style={{ margin: "0 0 12px" }}><h2>{T("최근 스토리")}</h2><span className="hint">{T("6시간마다 받은 마지막 값")} · {d.stories.length}{T("건")}</span></div>
+    <div className="ins-scroll ins-pc"><table className="ins-table"><thead><tr><th>{T("게시일")}</th>{cols.map(([l]) => <th key={l} className="r">{T(l)}</th>)}</tr></thead>
+      <tbody>{d.stories.map((s) => <tr key={s.id}><td className="num">{when(s)}</td>{s.insufficient ? <td colSpan={cols.length} className="ins-none">{T("데이터 부족 (시청자 5명 미만)")}</td> : cols.map(([l, f]) => <td key={l} className="num r"><Val v={num(f(s))} /></td>)}</tr>)}</tbody></table></div>
+    <div className="ins-cards">{d.stories.map((s) => <div key={s.id} className="ins-card"><div className="h num">{when(s)}</div>{s.insufficient ? <div className="ins-sub">{T("데이터 부족 (시청자 5명 미만)")}</div> : <dl>{cols.map(([l, f]) => <div key={l}><dt>{T(l)}</dt><dd className="num"><Val v={num(f(s))} /></dd></div>)}</dl>}</div>)}</div>
   </div>);
 }
 

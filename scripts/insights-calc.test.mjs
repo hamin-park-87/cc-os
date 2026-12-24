@@ -102,3 +102,23 @@ test("운영진이 아니면 새 API는 403, 로그인하지 않으면 401 (데�
   }
   assert.equal((await GET(req(false))).status, 401);
 });
+
+test("서버에서 모으기: 필요한 표가 없어도(SQL 실행 전) 동작하고, 합쳐진 일반 투고는 빠짐. 원본 응답은 결과에 없음", async () => {
+  const { fakeDb } = await import("./_fake-db.mjs");
+  const { loadRaw } = await import("../src/lib/insights/load.ts");
+  const tables = () => ({
+    creators: [{ id: "c1", name: "merumi", status: "active", contract_state: "active" }, { id: "c2", name: "x", status: "on_hold" }], ig_accounts: [{ creator_id: "c1", status: "active", token: "SECRET" }], brands: [{ id: "b1", name: "A" }],
+    creator_account_snapshots: [{ creator_id: "c1", date: "2026-12-16", followers: 10 }, { creator_id: "c1", date: "2026-12-23", followers: 15 }],
+    contents: [{ id: "p1", creator_id: "c1", kind: "pr", status: "uploaded", brand_id: "b1", published_at: "2026-12-20", posted_at: null, permalink: null }, { id: "old", creator_id: "c1", kind: "own", status: "uploaded", published_at: "2026-01-01", posted_at: null },
+      { id: "m", creator_id: "c1", kind: "own", status: "canceled", published_at: "2026-12-20", posted_at: null }],
+    content_metric_snapshots: [{ id: 1, content_id: "p1", captured_at: "2026-12-23T00:00:00Z", reach: 40, saved: 4 }],
+    creator_daily_metrics: [{ creator_id: "c1", date: "2026-12-23", follows: 9, unfollows: 1 }],
+    audience_snapshots: [{ creator_id: "c1", date: "2026-12-01", raw: [{ total_value: { breakdowns: [{ dimension_keys: ["age", "gender"], results: [{ dimension_values: ["18-24", "F"], value: 80 }, { dimension_values: ["18-24", "M"], value: 20 }] }] } }] }], ig_story_metrics: [],
+  });
+  const p = periodRange("7d", T);
+  const [raw] = await loadRaw(fakeDb(tables()), p, "c1"), v = buildCreator(raw, "7d", T);
+  assert.deepEqual([v.now.change, v.now.posts, v.pr.posts, v.now.saveRate, v.brands[0].brand, v.audience.female, v.days.at(-1).follows], [5, 1, 1, 10, "A", 80, 9]);
+  assert.ok(!/SECRET|dimension_values/.test(JSON.stringify(v)));
+  const before = await loadRaw(fakeDb(tables(), { missingTables: ["creator_daily_metrics", "ig_story_metrics"], missing: { contents: ["posted_at"] } }), p);
+  assert.deepEqual(before.map((r) => r.id), ["c1"]); assert.equal(buildCreator(before[0], "7d", T).now.posts, 1);
+});

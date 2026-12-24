@@ -21,12 +21,15 @@ export type RawMonth = { month: string } & Partial<Record<"reach" | "reach_follo
 export type Split = { female: number | null; unknown: number | null; ages: [string, number][] };
 export type RawAudience = Split & { countries: [string, number][]; cities: [string, number][]; date: string };
 export type RawEngaged = Split & { date: string; timeframe: string | null };
+/** 스토리 1개 (숫자만). insufficient: 시청자 5명 미만이라 인스타가 값을 주지 않음 */
+export type StoryView = { id: string; postedAt: string | null; insufficient: boolean } & Record<"views" | "reach" | "shares" | "profile_visits" | "follows" | "tap_forward" | "tap_back" | "tap_exit" | "swipe_forward", number | null>;
 export type RawCreator = {
   id: string; code: string | null; name: string; handle: string | null; dormant: boolean; contractState: "active" | "ended"; contractEndedOn: string | null;
   connected: boolean;
   followers: { date: string; followers: number | null }[];
   daily: { date: string; follows: number | null; unfollows: number | null }[];
   months: RawMonth[]; posts: RawPost[]; audience: RawAudience | null; engaged: RawEngaged | null;
+  stories?: StoryView[]; // 최신순
 };
 
 // ── 계산 ──
@@ -133,7 +136,7 @@ export type CreatorInsight = Head & {
   period: Period; basis: string | null; now: PeriodStats; prev: PeriodStats; days: DayView[];
   month: MonthView | null; monthPrev: MonthView | null; monthKey: string;
   posts: PostView[]; pr: PostStats; own: PostStats; brands: ({ brand: string } & PostStats)[];
-  audience: RawAudience | null; engaged: RawEngaged | null; summary: SummaryItem[];
+  audience: RawAudience | null; engaged: RawEngaged | null; summary: SummaryItem[]; stories: StoryView[];
 };
 export function buildCreator(raw: RawCreator, key: PeriodKey, today: string): CreatorInsight {
   const period = periodRange(key, today), posts = prepared(raw);
@@ -157,6 +160,7 @@ export function buildCreator(raw: RawCreator, key: PeriodKey, today: string): Cr
     posts: views, pr, own,
     brands: names.map((brand) => ({ brand, ...postStats(prs.filter((p) => (p.brand ?? "—") === brand)) })).sort((a, b) => b.posts - a.posts || a.brand.localeCompare(b.brand)),
     audience: raw.connected ? raw.audience : null, engaged: raw.connected ? raw.engaged : null, summary: summarize(now, prev, pr, own, views),
+    stories: raw.connected ? raw.stories ?? [] : [],
   };
 }
 

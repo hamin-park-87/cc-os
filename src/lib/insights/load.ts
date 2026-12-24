@@ -3,7 +3,7 @@ import { CONNECTED, prevMonth } from "@/lib/ig/collect";
 import { addDays, isMergedOwn, postedDay } from "@/lib/ig/rules";
 import { audienceFromRow } from "@/lib/ig/sync";
 import { latestMetrics } from "./latest";
-import type { Period, RawAudience, RawCreator, RawEngaged, RawMonth, RawPost } from "./calc";
+import type { Period, RawAudience, RawCreator, RawEngaged, RawMonth, RawPost, StoryView } from "./calc";
 
 type Row = Record<string, unknown>;
 type Res = PromiseLike<{ data: unknown; error: { message: string } | null }>;
@@ -36,6 +36,9 @@ export async function loadRaw(admin: SupabaseClient, period: Period, creatorId?:
     posts(`${POST}, posted_at`).then((r) => (r.error ? posts(POST) : r)),
   ]);
   for (const r of [cr, ig, brands, fol, cont]) if (r.error) throw new Error(r.error);
+  // 최근 스토리는 CC 1명 상세에서만 (v4 SQL 전이면 빈 목록)
+  const st = creatorId ? await admin.from("ig_story_metrics").select("story_id, posted_at, insufficient, views, reach, shares, profile_visits, follows, tap_forward, tap_back, tap_exit, swipe_forward")
+    .eq("creator_id", creatorId).order("posted_at", { ascending: false }).limit(30) : null;
   const creators = cr.rows.filter((c) => creatorId || c.status === "active");
   const inRange = cont.rows.filter((c) => { const d = postedDay(c); return !isMergedOwn(c) && (d ? d >= period.prevStart && d <= period.end : c.kind !== "own"); }); // 투고일 없는 PR 카드는 같은 게시물(일반 투고)의 날짜를 빌려 씀 → 없으면 계산에서 빠짐
   const [metrics, auds] = await Promise.all([
@@ -63,7 +66,7 @@ export async function loadRaw(admin: SupabaseClient, period: Period, creatorId?:
       daily: (D.get(id) ?? []).map((r) => ({ date: String(r.date).slice(0, 10), follows: r.follows as number | null, unfollows: r.unfollows as number | null })),
       months: (F.get(id) ?? []).filter((r) => r.metrics_month).map((r) => ({ ...r, month: String(r.metrics_month) }) as unknown as RawMonth),
       posts: (P.get(id) ?? []).map((r): RawPost => ({ id: String(r.id), kind: String(r.kind), brand: r.brand_id ? brand.get(r.brand_id) ?? null : null, title: String(r.product || "—"), permalink: (r.permalink as string) || null, thumb: (r.thumbnail_url as string) || null, day: postedDay(r), m: metrics.get(String(r.id)) ?? {} })),
-      audience, engaged,
+      audience, engaged, stories: (st?.data ?? []).map((s) => ({ ...s, id: s.story_id, postedAt: s.posted_at }) as StoryView),
     };
   });
 }

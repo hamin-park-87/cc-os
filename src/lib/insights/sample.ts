@@ -1,7 +1,7 @@
 // 연습용 예시 데이터 (Supabase 키가 없을 때만). 화면 모양 확인용이며 실제 값이 아님
 import { addDays } from "@/lib/ig/rules";
 import type { Creator } from "@/lib/types";
-import type { RawCreator, RawPost } from "./calc";
+import type { RawCreator, RawPost, StoryView } from "./calc";
 
 export function sampleRaw(creators: Creator[], today: string): RawCreator[] {
   return creators.filter((c) => c.status === "active").map((c, n) => {
@@ -29,6 +29,7 @@ export function sampleRaw(creators: Creator[], today: string): RawCreator[] {
       months: [{ month: m1, reach: 182000, reach_followers: 41000, reach_non_followers: 141000, views: 410000, accounts_engaged: 9200, profile_links_taps: 130 }, { month: m2, reach: 150300, reach_followers: 45000, reach_non_followers: 105300, views: 388000, accounts_engaged: 8800, profile_links_taps: null }],
       audience: { female: 60 + rnd(0, 28), unknown: 55 + rnd(0, 15), ages, countries: [["JP", 91], ["KR", 3], ["TW", 2]], cities: [["Tokyo", 18], ["Osaka", 9]], date: `${m1}-28` },
       engaged: n % 2 ? null : { female: 82, unknown: 48, ages, date: `${m1}-28`, timeframe: "this_month" },
+      stories: [0, 1, 2].map((i) => ({ id: `s${i}`, postedAt: `${addDays(today, -1 - i)}T0${3 + i}:20:00Z`, insufficient: i === 2, ...Object.fromEntries(["views", "reach", "shares", "profile_visits", "follows", "tap_forward", "tap_back", "tap_exit", "swipe_forward"].map((k, j) => [k, i === 2 ? null : [820, 760, 4, 31, null, 640, 22, 85, 40][j]])) }) as StoryView),
     };
   });
 }
