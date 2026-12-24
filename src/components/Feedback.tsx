@@ -129,7 +129,7 @@ function Editor({ creatorId, month }: { creatorId: string; month: string }) {
   const off = !doc || busy || upBusy;
   return (<>
     <div className="sec-h" style={{ marginTop: 0 }}><h2>✍ {T("피드백")}</h2></div>
-    <div style={{ fontSize: 12.5, padding: "8px 12px", marginBottom: 8, borderRadius: 9, background: "var(--warning-weak)", color: "var(--warning)", fontWeight: 600 }}>⚠ {T("저장하면 CC 본인에게도 보여요")}</div>
+    <div style={{ fontSize: 12.5, padding: "8px 12px", marginBottom: 8, borderRadius: 9, background: "var(--surface-2)", color: "var(--muted)" }}>{T("지금은 CC 본인 화면에 나오지 않아요. 운영진과 인사이트 담당자만 볼 수 있어요")}</div>
     {err && <div className="note" style={{ marginBottom: 8 }}>{T("불러오지 못했어요")}: {T(err)}</div>}
     {other && <div role="alert" style={{ fontSize: 12.5, padding: "10px 12px", marginBottom: 8, borderRadius: 9, border: "1px solid var(--critical)", background: "var(--critical-weak)" }}>
       <b>{T("다른 사람이 먼저 저장했어요. 내용을 확인해 주세요")}</b>
