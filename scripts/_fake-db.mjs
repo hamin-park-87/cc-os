@@ -24,12 +24,12 @@ export function fakeDb(tables, opts = {}) {
         for (const k of uniq[t] ?? []) if (st.val[k] != null && rows.some((r) => r[k] === st.val[k] && !target.includes(r))) return { data: null, error: { message: `duplicate key ${k}` } };
         for (const r of target) Object.assign(r, st.val); return { data: null, error: null };
       }
-      const keys = (st.conflict ?? "id").split(",");
+      const keys = (st.conflict ?? "id").split(","); let last = null;
       for (const v of [].concat(st.val)) {
         const ex = st.op === "upsert" && rows.find((r) => keys.every((k) => v[k] != null && r[k] === v[k]));
-        if (ex) { if (!st.ignore) Object.assign(ex, v); } else rows.push({ id: `new${++seq}`, ...v });
+        if (ex) { if (!st.ignore) Object.assign(ex, v); } else rows.push(last = { id: `new${++seq}`, ...v });
       }
-      return { data: null, error: null };
+      return { data: st.single ? last && { ...last } : null, error: null };
     };
     const q = {
       select(c = "*") { st.cols = c; return q; }, update(v) { st.op = "update"; st.val = v; return q; }, insert(v) { st.op = "insert"; st.val = v; return q; },
@@ -39,6 +39,7 @@ export function fakeDb(tables, opts = {}) {
       not(k, _o, v) { st.filters.push((r) => (r[k] ?? null) !== v); return q; },
       gte(k, v) { st.filters.push((r) => r[k] != null && r[k] >= v); return q; }, lte(k, v) { st.filters.push((r) => r[k] != null && r[k] <= v); return q; },
       lt(k, v) { st.filters.push((r) => r[k] != null && r[k] < v); return q; }, gt(k, v) { st.filters.push((r) => r[k] != null && r[k] > v); return q; },
+      or() { st.filters.push((r) => ["d7", "d30"].includes(r.milestone) || r.is_late === true); return q; }, // 수집 코드가 쓰는 조건 1가지만
       order(k, o = {}) { st.order.push([k, o.ascending !== false]); return q; }, limit(n) { st.lim = n; return q; }, range(a, b) { st.range = [a, b]; return q; },
       maybeSingle() { st.single = true; return q; }, single() { st.single = true; return q; },
       then(ok, no) { return Promise.resolve().then(run).then(ok, no); },

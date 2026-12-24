@@ -3,7 +3,8 @@
 // - 폐지 지표(impressions·plays 등)는 쓰지 않음. 스토리는 수집하지 않음.
 import { igGet, IgApiError } from "@/lib/ingest/meta";
 import type { ReelRaw } from "@/lib/ingest/provider";
-import { jstDay } from "./rules";
+import { classifyError } from "./health";
+import { jstDay, scrubTokens } from "./rules";
 
 export type MediaItem = ReelRaw & { mediaType: string; productType: string; timestamp: string };
 
@@ -139,6 +140,50 @@ export async function fetchAccountMonth(token: string, igUserId: string, month: 
     profile_links_taps: taps, raw, errors,
   };
 }
+
+// ── 계정 일별 지표 (일본 날짜 하루) ──
+export type AccountDay = { follows: number | null; unfollows: number | null; reach: number | null; views: number | null; accounts_engaged: number | null; total_interactions: number | null };
+const DAY_METRICS = ["reach", "views", "accounts_engaged", "total_interactions"] as const;
+export async function fetchAccountDay(token: string, igUserId: string, day: string): Promise<{ v: AccountDay; errors: string[] }> {
+  const since = Date.parse(`${day}T00:00:00+09:00`) / 1000, until = since + 86399; // 두 시각 모두 포함되므로 23:59:59까지
+  const errors: string[] = [];
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const call = async (metric: string, extra: Record<string, string> = {}): Promise<any[] | null> => {
+    try { return (await igGet(`${igUserId || "me"}/insights`, { metric, period: "day", metric_type: "total_value", since: String(since), until: String(until), access_token: token, ...extra })).data ?? []; }
+    catch (e) { if (!isMetricError(e)) throw e; errors.push(`${metric}: ${scrubTokens((e as Error).message)}`); return null; }
+  };
+  let rows = await call(DAY_METRICS.join(","));
+  if (!rows) { // 한꺼번에 안 되면 하나씩 (안 되는 지표 때문에 나머지까지 못 받지 않게)
+    rows = [];
+    for (const m of DAY_METRICS) rows.push(...((await call(m)) ?? []));
+  }
+  const tv = (name: string) => { const x = rows.find((r) => r.name === name)?.total_value?.value; return typeof x === "number" ? x : null; };
+  const fu = breakdownMap((await call("follows_and_unfollows", { breakdown: "follow_type" }))?.[0]);
+  return { v: { follows: fu.FOLLOWER ?? null, unfollows: fu.NON_FOLLOWER ?? null, reach: tv("reach"), views: tv("views"), accounts_engaged: tv("accounts_engaged"), total_interactions: tv("total_interactions") }, errors };
+}
+
+// ── 반응한 사람 구성 (age,gender) ──
+// 공식 문서의 기간 설명이 서로 다름(v20부터 last_*·prev_month 는 지원 종료) → 실제로 되는 기간을 차례로 확인해 쓰고 그 이름을 함께 저장.
+// 실패해도 다른 수집을 멈추지 않음(사유만 돌려줌). 토큰 무효·호출 한도만 위로 전달.
+const ENGAGED_TIMEFRAMES = ["this_month", "this_week"]; // 문서상 최근 30일 / 최근 7일
+export async function fetchEngaged(token: string, igUserId: string): Promise<{ data: unknown[] | null; timeframe: string | null; errors: string[] }> {
+  const errors: string[] = [];
+  for (const timeframe of ENGAGED_TIMEFRAMES) {
+    try {
+      const j = await igGet(`${igUserId || "me"}/insights`, { metric: "engaged_audience_demographics", period: "lifetime", metric_type: "total_value", breakdown: "age,gender", timeframe, access_token: token });
+      if (j.data?.[0]?.total_value?.breakdowns?.[0]?.results?.length) return { data: j.data, timeframe, errors: [] };
+      errors.push(`${timeframe}: 데이터 없음 (반응 100건 미만일 수 있음)`);
+    } catch (e) {
+      const k = classifyError(e);
+      if (k === "token_invalid" || k === "rate_limit") throw e;
+      errors.push(`${timeframe}: ${scrubTokens((e as Error).message)}`);
+    }
+  }
+  return { data: null, timeframe: null, errors };
+}
+
+/** 이번 실행에서 「지원 안 됨」으로 확인된 게시물 지표 (실행 기록용) */
+export const unsupportedMetrics = () => Object.fromEntries([...unsupported].filter(([, s]) => s.size).map(([k, s]) => [k, [...s]]));
 
 // ── 팔로워 구성 (age / gender / country / city) ──
 // 한 번에 한 가지씩 요청. 실패 원인은 errors로 돌려줌(조용히 삼키지 않음).

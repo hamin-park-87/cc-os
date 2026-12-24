@@ -1013,10 +1013,12 @@ type IgAcctDetail = {
   creator_id: string; status: string; expires_at?: string | null; last_synced_at?: string | null; ig_username?: string | null;
   fail_count?: number | null; last_error?: string | null; last_error_at?: string | null;
   backfill_done_at?: string | null; last_periodic_at?: string | null; last_account_month?: string | null; audience_error?: string | null; audience_error_at?: string | null;
+  last_recent_at?: string | null; last_daily_at?: string | null; daily_backfill_date?: string | null; daily_backfill_done?: boolean | null; last_story_at?: string | null; story_error?: string | null;
+  last_audience?: string | null; engaged_timeframe?: string | null;
 };
 type IgPending = { creator_id: string; ig_username?: string | null; registered_handle?: string | null; created_at?: string | null };
 type IgAttempt = { creator_id: string; started_at: string; finished_at?: string | null; result?: string | null; detail?: string | null; device?: string | null; messaging?: boolean | null };
-type IgDetail = { dbReady: boolean; collectReady: boolean; byCreator: Map<string, IgAcctDetail>; pending: Map<string, IgPending>; attempts: Map<string, IgAttempt>; attemptsReady: boolean } | null;
+type IgDetail = { dbReady: boolean; collectReady: boolean; v4Ready?: boolean; byCreator: Map<string, IgAcctDetail>; pending: Map<string, IgPending>; attempts: Map<string, IgAttempt>; attemptsReady: boolean } | null;
 function useIgDetail() {
   const [info, setInfo] = useState<IgDetail>(null);
   const load = useCallback(async () => {
@@ -1027,7 +1029,7 @@ function useIgDetail() {
       const j = await res.json().catch(() => ({}));
       if (!res.ok) { setInfo(empty); return; }
       setInfo({
-        dbReady: !!j.dbReady, collectReady: !!j.collectReady,
+        dbReady: !!j.dbReady, collectReady: !!j.collectReady, v4Ready: !!j.v4Ready,
         byCreator: new Map((j.accounts ?? []).map((r: IgAcctDetail) => [r.creator_id, r])),
         pending: new Map((j.pending ?? []).map((r: IgPending) => [r.creator_id, r])),
         attempts: new Map((j.attempts ?? []).map((r: IgAttempt) => [r.creator_id, r])), attemptsReady: j.attemptsReady !== false,
@@ -1070,6 +1072,7 @@ function igErrText(raw?: string | null): { text: string; detail: string } | null
 function ConnTable({ creators }: { creators: Creator[] }) {
   const [, setTick] = useState(0);
   const [conn, setConn] = useState<Creator | null>(null);
+  const [colOf, setColOf] = useState<Creator | null>(null); // 수집 상세 창
   const [syncing, setSyncing] = useState<string>("");
   const [fConn, setFConn] = useState<"" | IgBucket | "mismatch" | "disc_fail">("");
   const { info: disc, reload: reloadDisc } = useDiscovery();
@@ -1217,11 +1220,12 @@ function ConnTable({ creators }: { creators: Creator[] }) {
     </div>
     {igd && !igd.dbReady && <div className="note" style={{ marginBottom: 12, fontSize: 12.5, color: "var(--warning)" }}>{T("DB 준비 필요: supabase/ig_insights_v2.sql 실행 전에는 오류 기록·계정명 불일치 확인이 표시되지 않습니다.")}</div>}
     {igd && !igd.attemptsReady && <div className="note" style={{ marginBottom: 12, fontSize: 12.5, color: "var(--warning)" }}>{T("DB 준비 필요: supabase/ig_connect_attempts.sql 실행 전에는 ‘마지막 연결 시도’가 표시되지 않습니다.")}</div>}
+    {igd?.collectReady && !igd.v4Ready && <div className="note" style={{ marginBottom: 12, fontSize: 12.5, color: "var(--warning)" }}>{T("DB 준비 필요: supabase/ig_insights_v4.sql 실행 전에는 계정 일별 지표와 수집 상세가 동작하지 않습니다.")}</div>}
     {igd?.dbReady && !igd.collectReady && <div className="note" style={{ marginBottom: 12, fontSize: 12.5, color: "var(--warning)" }}>{T("DB 준비 필요: supabase/ig_insights_v3.sql 실행 전에는 D+7·D+30, 월간 계정 지표, 과거분 채우기, 스크린샷 요청이 동작하지 않습니다.")}</div>}
     <div style={{ display: "flex", gap: 10, alignItems: "flex-start", flexWrap: "wrap", margin: "0 0 10px" }}>
       <div style={{ fontSize: 12, color: "var(--faint)", flex: "1 1 320px" }}>
         {T("연결 토큰은 매일 자동으로 연장됩니다. 끊김·미연결 CC에게는 ‘연결 링크 복사’로 링크를 보내 주세요 (CC 본인 계정으로 로그인해야 진행됩니다).")}
-        <br />{T("자동 수집: 1일·16일 최근 60일 게시물 · PR 게시물 D+7·D+30 · 매월 1일 지난달 계정 지표·팔로워 구성 · 과거분은 연결된 CC를 하루 1명씩 자동으로 채움")}
+        <br />{T("자동 수집(매일 04시): 최근 14일 게시물 · 계정 일별 지표(최근 3일) · PR 게시물 D+7·D+30 · 1일·16일 최근 60일 게시물 · 매월 1일 지난달 계정 지표·팔로워 구성 · 과거분은 남는 시간에. 계약종료 CC는 이미 올린 PR의 D+30까지만")}
       </div>
       {igd?.collectReady && <button className="btn acc" style={{ padding: "6px 11px", fontSize: 12 }} disabled={!!igFill} onClick={igBackfillAll}>
         {igFill && igFill.includes("/") ? `${T("채우는 중…")} ${igFill}` : T("연결된 CC 과거분 채우기 (계약일 이후)")}</button>}
@@ -1314,14 +1318,53 @@ function ConnTable({ creators }: { creators: Creator[] }) {
               : needLink && <button className="btn acc" style={{ padding: "6px 11px", fontSize: 12 }} onClick={() => copyConnectLink(c)}>{copiedId === c.id ? T("복사됨 ✓") : T("연결 링크 복사")}</button>}
             <RowMenu items={[
               fillOn && { label: igFill === c.id ? T("채우는 중…") : T("과거분 채우기"), disabled: !!igFill, onClick: () => igBackfill(c) },
+              fillOn && { label: T("수집 상세"), onClick: () => setColOf(c) },
               { label: bucketOf(c) === "none" ? T("연동하기") : T("재연동"), onClick: () => setConn(c) },
             ]} />
           </span></td></tr>);
       })}
     </tbody></table></div>
     {igd?.collectReady && <InsightShotAdmin creators={creators} />}
+    {colOf && <CollectModal creator={colOf} det={igd?.byCreator.get(colOf.id)} v4Ready={!!igd?.v4Ready} onClose={() => setColOf(null)} />}
     {conn && <ConnModal creator={conn} onClose={() => setConn(null)} onDone={() => setTick((t) => t + 1)} />}
   </>);
+}
+
+// 수집 상세 (연동 상태 화면 「⋯」): 종류별 마지막 수집일 + 일별 지표를 며칠 전까지 받을 수 있는지 시험
+function CollectModal({ creator: c, det, v4Ready, onClose }: { creator: Creator; det?: IgAcctDetail; v4Ready: boolean; onClose: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const [probe, setProbe] = useState<{ daysAgo: number; date: string; got: string[]; errors: string[] }[] | null>(null);
+  const latest = [det?.last_recent_at, det?.last_periodic_at].filter(Boolean).sort().at(-1);
+  const rows: [string, string | null, string][] = [
+    [T("게시물"), localDT(latest) ?? null, T("최근 14일은 매일, 최근 60일은 1일·16일")],
+    [T("일별"), localDT(det?.last_daily_at) ?? null, det?.daily_backfill_date ? `${T("과거분")} ${det.daily_backfill_date}~ ${det.daily_backfill_done ? T("완료") : T("진행 중")}` : T("매일 최근 3일을 다시 받음")],
+    [T("월간"), det?.last_account_month ?? null, T("매월 1일에 지난달분")],
+    [T("구성"), det?.last_audience ?? null, det?.engaged_timeframe ? T("반응한 사람 구성 포함") : T("반응한 사람 구성 없음 (반응이 적거나 미지원)")],
+    [T("스토리"), localDT(det?.last_story_at) ?? null, det?.story_error ? `${T("수집 실패")}: ${det.story_error.slice(0, 120)}` : T("6시간마다")],
+  ];
+  async function runProbe() {
+    setBusy(true);
+    try {
+      const res = await discFetch("/api/ig/sync", { method: "POST", body: JSON.stringify({ creatorId: c.id, mode: "daily_probe" }) });
+      const j = await res.json().catch(() => ({}));
+      if (res.ok) setProbe(j.days ?? []); else alert(j.error || res.status);
+    } catch (e) { alert((e as Error).message); }
+    setBusy(false);
+  }
+  return (<Modal title={`${withCode(c.name)} · ${T("수집 상세")}`} onClose={onClose} width={560}
+    footer={v4Ready ? <button className="btn" disabled={busy} onClick={runProbe}>{busy ? T("확인 중…") : T("일별 지표 조회 가능 기간 시험")}</button> : undefined}>
+    <table className="kv-table" style={{ width: "100%", fontSize: 13, borderCollapse: "collapse" }}><tbody>
+      {rows.map(([k, v, note]) => (<tr key={k} style={{ borderBottom: "1px solid var(--border)" }}>
+        <th style={{ textAlign: "left", padding: "9px 8px 9px 0", whiteSpace: "nowrap", fontWeight: 600 }}>{k}</th>
+        <td className="num" style={{ padding: "9px 8px", whiteSpace: "nowrap" }}>{v ?? "—"}</td>
+        <td style={{ padding: "9px 0", color: "var(--muted)", fontSize: 12, wordBreak: "break-word" }}>{note}</td></tr>))}
+    </tbody></table>
+    {probe && <div style={{ marginTop: 14, fontSize: 12.5 }}>
+      <b>{T("시험 결과 (저장하지 않음)")}</b>
+      {probe.map((p) => (<div key={p.daysAgo} style={{ padding: "4px 0", color: p.got.length ? "var(--ink)" : "var(--faint)", wordBreak: "break-word" }}>
+        <span className="num">{p.date}</span> ({p.daysAgo}{T("일 전")}) — {p.got.length ? p.got.join(", ") : p.errors[0] ? `${T("실패")}: ${p.errors[0].slice(0, 140)}` : T("값 없음")}</div>))}
+    </div>}
+  </Modal>);
 }
 
 // 스크린샷 예비 수단 — 운영진 화면: 입력 대기(업로드됨) / 미제출(건너뜀·기한 지남) / 요청 중

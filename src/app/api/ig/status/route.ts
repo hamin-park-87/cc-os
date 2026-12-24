@@ -22,12 +22,18 @@ export async function GET(req: NextRequest) {
   const BASIC = "creator_id, status, expires_at, last_synced_at, linked_at";
   const V2 = `${BASIC}, ig_username, fail_count, last_error, last_error_at`;
   const V3 = `${V2}, backfill_done_at, last_periodic_at, last_account_month, audience_error, audience_error_at`;
+  const V4 = `${V3}, last_recent_at, last_daily_at, daily_backfill_date, daily_backfill_done, last_story_at, story_error`;
   let accounts: Record<string, unknown>[] = [];
   let level = 0;
-  for (const [i, cols] of [[3, V3], [2, V2], [1, BASIC]] as const) {
+  for (const [i, cols] of [[4, V4], [3, V3], [2, V2], [1, BASIC]] as const) {
     const r = await admin.from("ig_accounts").select(cols);
     if (!r.error) { accounts = (r.data ?? []) as unknown as Record<string, unknown>[]; level = i; break; }
   }
+  // 팔로워 구성 마지막 수집일 · 반응한 사람 구성 유무 (수집 상세용)
+  const aud = level >= 4 ? await admin.from("audience_snapshots").select("creator_id, date, engaged_timeframe").order("date", { ascending: false }).limit(1000) : null;
+  const lastAud = new Map<string, { date: string; engaged_timeframe: string | null }>();
+  for (const r of aud?.data ?? []) if (!lastAud.has(r.creator_id)) lastAud.set(r.creator_id, r);
+  accounts = accounts.map((a) => ({ ...a, last_audience: lastAud.get(a.creator_id as string)?.date ?? null, engaged_timeframe: lastAud.get(a.creator_id as string)?.engaged_timeframe ?? null }));
   const pend = await admin.from("ig_link_requests").select("creator_id, ig_username, registered_handle, created_at");
   // CC별 마지막 연결 시도 (ig_connect_attempts.sql 실행 전이면 attemptsReady=false)
   const att = await admin.from("ig_connect_attempts")
@@ -36,7 +42,7 @@ export async function GET(req: NextRequest) {
   const lastAttempt = new Map<string, unknown>();
   for (const r of (att.data ?? []) as { creator_id: string }[]) if (!lastAttempt.has(r.creator_id)) lastAttempt.set(r.creator_id, r);
   return NextResponse.json({
-    accounts, pending: pend.data ?? [], dbReady: level >= 2 && !pend.error, collectReady: level >= 3,
+    accounts, pending: pend.data ?? [], dbReady: level >= 2 && !pend.error, collectReady: level >= 3, v4Ready: level >= 4,
     attempts: [...lastAttempt.values()], attemptsReady: !att.error,
   });
 }
