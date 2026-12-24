@@ -42,8 +42,8 @@ function ExportModal({ creators, current, onClose }: { creators: Creator[]; curr
       <Field label={T("시작일")}><input type="date" style={inp} min={ARCHIVE_SINCE} max={to} value={from} onChange={(e) => setFrom(e.target.value)} /></Field>
       <Field label={T("종료일")}><input type="date" style={inp} min={from} max={yesterday} value={to} onChange={(e) => setTo(e.target.value)} /></Field>
     </div>
-    <label style={{ display: "flex", gap: 8, fontSize: 13, marginBottom: 14 }}><input type="checkbox" checked={clients} onChange={(e) => setClients(e.target.checked)} /> {T("의뢰사·브랜드 이름도 넣기")}</label>
-    <div className="note"><b>{T("CC 본인의 외부 사용 동의를 받은 데이터만 회사 밖으로 보내 주세요")}</b><br />{T("누가 언제 누구의 데이터를 받았는지 기록이 남아요.")}</div>
+    <label className="ins-check" style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, marginBottom: 14 }}><input type="checkbox" checked={clients} onChange={(e) => setClients(e.target.checked)} /> {T("의뢰사·브랜드 이름도 넣기")}</label>
+    <div className="note"><span><b>{T("CC 본인의 외부 사용 동의를 받은 데이터만 회사 밖으로 보내 주세요")}</b><br />{T("누가 언제 누구의 데이터를 받았는지 기록이 남아요.")}</span></div>
     {err && <div className="note" style={{ marginTop: 10, color: "var(--critical)" }}>{err}</div>}
   </Modal>);
 }

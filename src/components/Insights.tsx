@@ -127,7 +127,7 @@ function Detail({ creators, c, period }: { creators: Creator[]; c: Creator; peri
     <div className="ins-foot">{whole ? T("도달 등 게시물 지표는 투고일이 아니라 마지막으로 잰 날까지 쌓인 값이에요.") : T("이전 기간 게시물은 더 오래 쌓인 값이라, 최근 기간이 낮게 보일 수 있어요.")}</div>
     <div className="two">
       <FollowerCard d={d} />
-      <div className="card pad"><SummaryCards items={d.summary} hint={cur} /></div>
+      <div className="card pad"><SummaryCards items={d.summary} hint={cur} whole={whole} /></div>
     </div>
     <MonthCard d={d} />
     <Ranking d={d} hint={cur} />
@@ -174,19 +174,20 @@ function FollowerCard({ d }: { d: CreatorInsight }) {
 }
 
 // 자동 요약: 서버가 고른 항목을 문장으로
-function sentence(s: SummaryItem): [string, string] {
+function sentence(s: SummaryItem, whole = false): [string, string] {
+  const before = (v: string) => (whole ? "" : ` · ${T("이전 기간")} ${v}`); // 전체 기간은 비교할 이전 기간이 없음
   const ja = getLang() === "ja";
   switch (s.k) {
     case "nodata": return [T("데이터 없음"), T("이 기간에 요약할 수 있는 기록이 아직 부족해요.")];
-    case "followers": return [T(s.change > 0 ? "팔로워 증가" : s.change < 0 ? "팔로워 감소" : "팔로워 변화 없음"), `${sign(s.change)}${T("명")} (${s.pct > 0 ? "+" : ""}${s.pct}%) · ${T("이전 기간")} ${s.prev == null ? T("기록 부족") : sign(s.prev) + T("명")}`];
-    case "reach": return [T("도달 중앙값"), `${fmt(s.median)} (${s.posts}${T("건")}) · ${T("이전 기간")} ${s.prev == null ? "—" : fmt(s.prev)}`];
+    case "followers": return [T(s.change > 0 ? "팔로워 증가" : s.change < 0 ? "팔로워 감소" : "팔로워 변화 없음"), `${sign(s.change)}${T("명")} (${s.pct > 0 ? "+" : ""}${s.pct}%)${before(s.prev == null ? T("기록 부족") : sign(s.prev) + T("명"))}`];
+    case "reach": return [T("도달 중앙값"), `${fmt(s.median)} (${s.posts}${T("건")})${before(s.prev == null ? "—" : fmt(s.prev))}`];
     case "best": return [T("저장률이 가장 높은 게시물"), ja ? `「${s.title}」 ${s.saveRate}%（期間全体 ${s.avg}%）` : `「${s.title}」 ${s.saveRate}% (기간 전체 ${s.avg}%)`];
     case "prown": return [T("PR과 일반 투고의 도달 중앙값"), `PR ${fmt(s.pr)} · ${T("일반")} ${fmt(s.own)}`];
   }
 }
-function SummaryCards({ items, hint }: { items: SummaryItem[]; hint: string }) {
+function SummaryCards({ items, hint, whole }: { items: SummaryItem[]; hint: string; whole?: boolean }) {
   return (<><div className="sec-h" style={{ margin: "0 0 12px" }}><h2>{T("자동 요약")}</h2><span className="hint">{hint}</span></div>
-    {items.map((s) => { const [t, b] = sentence(s); return <div key={s.k} className="ai-card"><span className="ic">★</span><div style={{ minWidth: 0 }}><div className="t">{t}</div><div className="s" style={{ overflowWrap: "anywhere" }}>{b}</div></div></div>; })}</>);
+    {items.map((s) => { const [t, b] = sentence(s, whole); return <div key={s.k} className="ai-card"><span className="ic">★</span><div style={{ minWidth: 0 }}><div className="t">{t}</div><div className="s" style={{ overflowWrap: "anywhere" }}>{b}</div></div></div>; })}</>);
 }
 /** 크리에이터 상세 창의 「자동 요약」 (최근 30일) */
 export function AutoSummary({ creator }: { creator: Creator }) {
