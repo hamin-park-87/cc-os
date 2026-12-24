@@ -1,6 +1,8 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { ARCHIVE_COLS, CONNECTED, collectDay, jstToday, patchAcct, prevMonth, utcToday, writeMetrics, type Acct } from "./collect";
 import { classifyError, errText, recordFailure } from "./health";
+import { runClosings } from "@/lib/insights/closing";
+import { runThumbs } from "./thumbs";
 import { fetchAccountMonth, fetchMediaMetrics, listMedia, type MediaItem } from "./insights";
 import { addDays, archiveScope, ARCHIVE_SOURCE, diffDays, isoTime, isSettled, scrubTokens, zeroRuns, type ArchiveScope } from "./rules";
 
@@ -191,7 +193,7 @@ export async function dailyFinished(admin: SupabaseClient, now = Date.now()): Pr
   const last = (data ?? [])[0];
   if (!last || now - Date.parse(last.started_at) > 12 * 3600_000) return "오늘 매일 수집이 아직 없음";
   if (!last.finished_at) return "매일 수집이 끝나지 않음";
-  return (last.log as { rateLimited?: boolean } | null)?.rateLimited ? "오늘 호출 한도에 걸림" : null;
+  return (last.log as { rateLimited?: boolean } | null)?.rateLimited ? LIMITED : null;
 }
 
 // ── 화면용 진행 상황 ──
@@ -221,11 +223,15 @@ export async function archiveOne(admin: SupabaseClient, creatorId: string, deadl
   return archiveCreator(admin, a, s, deadline);
 }
 
-/** 자동 작업 본체 (실행 기록 포함) */
+const LIMITED = "오늘 호출 한도에 걸림";
+/** 자동 작업 본체 (실행 기록 포함). 썸네일 보관 → 과거분 → 월 마감. 하나가 실패해도 나머지는 계속 */
 export async function archiveJob(admin: SupabaseClient, deadline: number) {
   const startedAt = new Date().toISOString();
   const wait = await dailyFinished(admin);
-  const log: Row = { archive: wait ? { skipped: wait } : await runArchive(admin, deadline - 10_000).catch((e) => ({ error: scrubTokens((e as Error).message) })) };
+  const safe = (p: Promise<Row>) => p.catch((e): Row => ({ error: scrubTokens((e as Error).message) }));
+  const thumbs = await safe(runThumbs(admin, Math.min(deadline, Date.now() + 60_000), !wait)), limited = thumbs.rateLimited ? LIMITED : wait;
+  const log: Row = { thumbs, archive: limited ? { skipped: limited } : await safe(runArchive(admin, deadline - 30_000)) };
+  log.closings = wait && wait !== LIMITED ? { skipped: wait } : await safe(runClosings(admin)); // 매일 수집이 끝난 뒤에만
   const w = await admin.from("ig_collect_runs").insert({ job: "archive", started_at: startedAt, finished_at: new Date().toISOString(), log });
   if (w.error) console.error("[과거분] 실행 기록", w.error.message);
   return log;

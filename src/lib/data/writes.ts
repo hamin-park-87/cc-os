@@ -36,8 +36,20 @@ export async function saveCreator(c: Creator, isNew: boolean): Promise<Creator> 
   if (error) throw error;
   return c;
 }
+export const KEEP_CC = "게시물이나 지표가 있는 CC는 삭제할 수 없습니다. 「휴면」으로 바꿔 주세요."; // DB에서도 같은 문구로 막음 (insights_archive.sql)
+/** 게시물이나 지표가 하나라도 있는지. 확인하지 못하면 오류 → 삭제하지 않음 */
+export async function creatorHasRecords(id: string): Promise<boolean> {
+  if (!isDb()) return false;
+  const sb = getSupabase(), found = await Promise.all([
+    sb.from("contents").select("creator_id").eq("creator_id", id).or("status.eq.uploaded,ig_media_id.not.is.null").limit(1),
+    ...["creator_account_snapshots", "creator_follower_snapshots", "creator_daily_metrics", "audience_snapshots", "ig_story_metrics", "creator_month_closings"].map((t) => sb.from(t).select("creator_id").eq("creator_id", id).limit(1)),
+  ]);
+  for (const r of found) if (r.error && !["42P01", "PGRST205"].includes(r.error.code)) throw r.error; // 아직 없는 표는 건너뜀
+  return found.some((r) => !!r.data?.length);
+}
 export async function deleteCreator(id: string) {
-  if (!isDb()) return; const { error } = await getSupabase().from("creators").delete().eq("id", id); if (error) throw error;
+  if (!isDb()) return;
+  if (await creatorHasRecords(id)) throw new Error(KEEP_CC); const { error } = await getSupabase().from("creators").delete().eq("id", id); if (error) throw error;
 }
 // 부분 업데이트 (단가 등). 보수 금액은 creators 가 아니라 계약 관리에서만 바꿈
 export async function patchCreator(id: string, fields: Record<string, unknown>) {

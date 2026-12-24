@@ -4,6 +4,7 @@ import type { Content, Creator, IgStatus } from "@/lib/types";
 import { getSupabase, supabaseConfigured } from "@/lib/supabase/client";
 import { T } from "@/lib/i18n";
 import { Modal } from "./Modal";
+import { ThumbImg } from "./Thumb";
 
 // Instagram 본인 연결 — 크리에이터 홈 카드 · 연결 링크(/?ig_connect=<id>) 처리 · 연결 후 결과 표시
 // 휴대폰(앱 설치) 기준 안내: 앱으로 넘어가 버릴 때의 대처 · 테스터 초대 승인 · 실패 원인별 안내
@@ -403,7 +404,7 @@ export function InsightShotRequests({ contents }: { contents: Content[] }) {
         const c = byId.get(r.content_id)!;
         return (
           <div key={r.content_id} style={{ display: "flex", gap: 12, alignItems: "flex-start", padding: "6px 0" }}>
-            {c.thumbnailUrl ? <img src={c.thumbnailUrl} alt="" style={{ width: 52, height: 70, objectFit: "cover", borderRadius: 8, flexShrink: 0 }} /> : null}
+            <ThumbImg id={c.id} url={c.thumbnailUrl} style={{ width: 52, height: 70, objectFit: "cover", borderRadius: 8, flexShrink: 0 }} />
             <div style={{ flex: 1, minWidth: 0 }}>
               <div style={{ fontWeight: 700, fontSize: 13.5, marginBottom: 4, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{c.brandName ? `${c.brandName} · ` : ""}{c.product}</div>
               <div style={{ fontSize: 12.5, color: "var(--muted)", marginBottom: 10 }}>{T("이 게시물의 인사이트 화면 스크린샷을 1장 올려 주세요")}</div>

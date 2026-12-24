@@ -6,6 +6,7 @@ import { fmt, kfmt, engRate, monthOf, canonicalIgUrl } from "@/lib/format";
 import { BRAND_COLOR } from "@/lib/data/seed";
 import { T } from "@/lib/i18n";
 import { HiddenToggle } from "./HiddenToggle";
+import { ThumbBox } from "./Thumb";
 
 const bcolor = (b?: string | null) => (b && BRAND_COLOR[b]) || "#3B7DD8";
 const grad = (c: string) => `linear-gradient(150deg, ${c}, ${c}22)`;
@@ -73,9 +74,7 @@ export function ContentArchive({ contents, showCreator = true, showBrand = true,
         <div className="archive">
           {shown.map((c) => (
             <button key={c.id} className="rcard" onClick={() => setOpen(c)}>
-              <div className="poster" style={c.thumbnailUrl
-                ? { backgroundImage: `url(${c.thumbnailUrl})`, backgroundSize: "cover", backgroundPosition: "center", backgroundColor: "#000" }
-                : { background: grad(bcolor(c.brandId ?? c.brandName)) }}>
+              <ThumbBox id={c.id} url={c.thumbnailUrl} className="poster" empty={{ background: grad(bcolor(c.brandId ?? c.brandName)) }}>
                 <div className="ov" />
                 <div className="topline">
                   <span className="vbadge" style={{ background: "rgba(0,0,0,.4)" }}>{c.brandName}</span>
@@ -84,7 +83,7 @@ export function ContentArchive({ contents, showCreator = true, showBrand = true,
                 </div>
                 {c.status !== "planned" && <div className="play">▶</div>}
                 <div className="prod">{c.product}</div>
-              </div>
+              </ThumbBox>
               <div className="meta">
                 <div className="cr"><Avatar name={c.creatorName} size={22} radius={11} /><b>{c.creatorName}</b>
                   <span className={`chip ${c.kind === "deal" ? "p-acc" : c.kind === "own" ? "" : "p-acc"}`} style={{ marginLeft: "auto" }}>{c.kind === "own" ? T("개인") : c.kind === "deal" ? T("외부 PR") : "PR"}</span></div>
@@ -130,12 +129,10 @@ function VideoModal({ content: c, tagBrands, onTag, onChanged, onClose }: { cont
   return (
     <div className="backdrop" onClick={(e) => { if (e.currentTarget === e.target) onClose(); }}>
       <div className="modal">
-        <div className="player" style={c.thumbnailUrl
-          ? { backgroundImage: `url(${c.thumbnailUrl})`, backgroundSize: "cover", backgroundPosition: "center", backgroundColor: "#000" }
-          : { background: grad(bcolor(c.brandId ?? c.brandName)) }}>
+        <ThumbBox id={c.id} url={c.thumbnailUrl} className="player" empty={{ background: grad(bcolor(c.brandId ?? c.brandName)) }}>
           <div className="bigplay">▶</div>
           <div className="prodtitle">{c.product}</div>
-        </div>
+        </ThumbBox>
         <div className="mbody">
           <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
             <span className="chip"><span className="sw" style={{ background: bcolor(c.brandId ?? c.brandName) }} />{c.brandName}</span>

@@ -117,7 +117,7 @@ const API = new URL("../src/app/api/", import.meta.url);
 const routes = fs.readdirSync(API, { recursive: true }).map((f) => String(f).replaceAll("\\", "/")).filter((f) => f.endsWith("/route.ts"));
 test("권한: 새 확인 함수는 인사이트·피드백 API에서만 씀. requireActiveAdmin은 그대로", () => {
   const uses = routes.filter((f) => /requireInsightViewer|insightViewer\/route/.test(fs.readFileSync(new URL(f, API), "utf8"))).sort();
-  assert.deepEqual(uses, ["feedback/image/route.ts", "feedback/route.ts", "insight-viewer/contents/route.ts", "insight-viewer/creators/route.ts", "insight-viewer/orient/route.ts", "insights/route.ts"]);
+  assert.deepEqual(uses, ["content-thumbs/route.ts", "feedback/image/route.ts", "feedback/route.ts", "insight-viewer/contents/route.ts", "insight-viewer/creators/route.ts", "insight-viewer/orient/route.ts", "insights/route.ts"]);
   const src = fs.readFileSync(new URL("../src/lib/auth/requireAdminApi.ts", import.meta.url), "utf8");
   assert.match(src, /caller\?\.role !== "admin"/); assert.doesNotMatch(src, /insight/i);
 });

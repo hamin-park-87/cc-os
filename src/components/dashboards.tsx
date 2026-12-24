@@ -11,7 +11,8 @@ import { FeedbackView } from "./Feedback";
 import { fmt, kfmt, yen, engRate, monthOf, contentMonth, registerCreatorCodes, withCode, creatorCode, localDT, canonicalIgUrl } from "@/lib/format";
 import { UNIT_PRICE, ALL_BRANDS, BRAND_COLOR, accounts as ACCOUNTS } from "@/lib/data/seed";
 import { supabaseConfigured, getSupabase } from "@/lib/supabase/client";
-import { saveCreator, deleteCreator, patchCreator, setCreatorDormant, saveDeal, deleteDeal, setDealStep, setAssignment, createDealContent, saveBrand, deleteBrand, getBrandProducts, addBrandProduct, deleteBrandProduct, getProductAssignments, setProductAssignment, getSecondaryRequests, createSecondaryRequest, setSecondaryStatus, setSecondaryAdCode, setCreatorConsent, tagContentBrand, getAccounts, type AccountRow, setBrandMonthly, createPlannedContent, updateContentSchedule, updateDealSchedule, deleteContent, uploadAttachment, patchContentFields, getOrientSheets, addOrientSheet, deleteOrientSheet, translateOrientSheet, translateAllOrientSheets, bulkShip, getAccountSeries, getAudience, exportDealsXlsx, getDealShareUrl, logManualDealStep, autoAdvanceDealStep, setDealDropped } from "@/lib/data/writes";
+import { ThumbImg } from "./Thumb";
+import { saveCreator, creatorHasRecords, KEEP_CC, deleteCreator, patchCreator, setCreatorDormant, saveDeal, deleteDeal, setDealStep, setAssignment, createDealContent, saveBrand, deleteBrand, getBrandProducts, addBrandProduct, deleteBrandProduct, getProductAssignments, setProductAssignment, getSecondaryRequests, createSecondaryRequest, setSecondaryStatus, setSecondaryAdCode, setCreatorConsent, tagContentBrand, getAccounts, type AccountRow, setBrandMonthly, createPlannedContent, updateContentSchedule, updateDealSchedule, deleteContent, uploadAttachment, patchContentFields, getOrientSheets, addOrientSheet, deleteOrientSheet, translateOrientSheet, translateAllOrientSheets, bulkShip, getAccountSeries, getAudience, exportDealsXlsx, getDealShareUrl, logManualDealStep, autoAdvanceDealStep, setDealDropped } from "@/lib/data/writes";
 import { audienceFromRow, type AudienceView } from "@/lib/ig/sync";
 import type { ArchiveProgress } from "@/lib/ig/archive";
 import { splitSegments, type FollowerPoint } from "@/lib/ig/rules";
@@ -368,8 +369,10 @@ function RosterTable({ creators, full, contents }: { creators: Creator[]; full?:
     if (!targets.length) return;
     if (!confirm(`${T("선택한")} ${targets.length}${T("명의 크리에이터를 삭제할까요? 되돌릴 수 없습니다.")}`)) return;
     try {
-      for (const c of targets) { await deleteCreator(c.id); const i = creators.indexOf(c); if (i >= 0) creators.splice(i, 1); }
+      const kept: string[] = []; // 게시물·지표가 있는 CC는 지우지 않고 남김
+      for (const c of targets) { if (await creatorHasRecords(c.id)) { kept.push(c.name); continue; } await deleteCreator(c.id); const i = creators.indexOf(c); if (i >= 0) creators.splice(i, 1); }
       setSel(new Set()); setTick((t) => t + 1);
+      if (kept.length) alert(`${T(KEEP_CC)}\n\n${kept.join(", ")}`);
     } catch (e) { alert(T("삭제 실패: ") + (e as Error).message); setTick((t) => t + 1); }
   }
   const nState = (k: string) => creators.filter((c) => creatorStateKey(c) === k).length;
@@ -874,7 +877,7 @@ function CreatorEditModal({ creator, all, onClose, onSaved }: { creator: Creator
   async function del() {
     if (!creator) return;
     try { await deleteCreator(creator.id); const i = all.indexOf(creator); if (i >= 0) all.splice(i, 1); onSaved(); onClose(); }
-    catch (e) { alert(T("삭제 실패: ") + (e as Error).message); }
+    catch (e) { alert(T("삭제 실패: ") + T((e as Error).message)); }
   }
   return (
     <Modal title={isNew ? T("크리에이터 추가") : T("크리에이터 수정")} onClose={onClose}
@@ -1843,7 +1846,7 @@ function ContentActions({ c }: { c?: Content | null }) {
       : c.permalink ? <span style={{ fontSize: 11, color: "var(--faint)" }} title={T("Instagram 연동·동기화 후 지표가 표시됩니다.")}>{T("지표 대기")}</span> : null}
     {open && <Modal title={T("인게이지먼트")} width={440} onClose={() => setOpen(false)}>
       <div style={{ display: "flex", gap: 12, alignItems: "flex-start", marginBottom: 14 }}>
-        {c.thumbnailUrl ? <img src={c.thumbnailUrl} alt="" style={{ width: 72, height: 96, objectFit: "cover", borderRadius: 8, flexShrink: 0 }} /> : null}
+        <ThumbImg id={c.id} url={c.thumbnailUrl} style={{ width: 72, height: 96, objectFit: "cover", borderRadius: 8, flexShrink: 0 }} />
         <div style={{ minWidth: 0 }}>
           <div style={{ fontWeight: 700, fontSize: 14 }}>{contentLabel(c, [c])}{c.manualMetrics && <span className="pill p-plan" style={{ marginLeft: 6 }}>{T("직접 입력")}</span>}</div>
           <div style={{ fontSize: 12, color: "var(--muted)", marginTop: 2 }}>{withCode(c.creatorName)}{c.brandName ? ` · ${c.brandName}` : ""}</div>
