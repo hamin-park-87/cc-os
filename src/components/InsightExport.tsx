@@ -1,6 +1,7 @@
 "use client";
 // 인사이트 「데이터 받기」 (운영진 전용): CC와 기간을 골라 엑셀 파일 하나로
 import { useState } from "react";
+import { createPortal } from "react-dom";
 import type { Creator } from "@/lib/types";
 import { addDays, ARCHIVE_SINCE } from "@/lib/ig/rules";
 import { withCode } from "@/lib/format";
@@ -11,7 +12,7 @@ import { Field, inp, Modal } from "./Modal";
 
 export function ExportButton({ creators, current }: { creators: Creator[]; current: string }) {
   const [open, setOpen] = useState(false);
-  return <><button type="button" className="btn sm" style={{ marginLeft: "auto" }} onClick={() => setOpen(true)}>{T("데이터 받기")}</button>{open && <ExportModal creators={creators} current={current} onClose={() => setOpen(false)} />}</>;
+  return <><button type="button" className="btn sm" style={{ marginLeft: "auto" }} onClick={() => setOpen(true)}>{T("데이터 받기")}</button>{open && createPortal(<ExportModal creators={creators} current={current} onClose={() => setOpen(false)} />, document.body)}</>;
 }
 function ExportModal({ creators, current, onClose }: { creators: Creator[]; current: string; onClose: () => void }) {
   const yesterday = addDays(new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10), -1);
