@@ -9,6 +9,7 @@ Object.assign(process.env, { NEXT_PUBLIC_SUPABASE_URL: "https://db.example.com",
 const { NextRequest } = await import("next/server");
 const { igIssue } = await import("../src/lib/ig/issue.ts");
 const { alertJob } = await import("../src/lib/ig/alert.ts");
+const { addDays } = await import("../src/lib/ig/rules.ts");
 const route = await import("../src/app/api/ig/alert-cron/route.ts");
 
 const realFetch = globalThis.fetch;
@@ -32,10 +33,13 @@ const alerts = (T) => () => T.ig_accounts.flatMap((a) => {
   return out;
 });
 function world(creators, accts, opts = {}) {
-  const T = { creators, ig_accounts: accts, ig_collect_runs: [] }, db = fakeDb(T, opts);
+  const T = { creators, ig_accounts: accts, ig_collect_runs: [], creator_daily_metrics: [] }, db = fakeDb(T, opts);
   opts.rpc ??= { ccos_ig_alerts: alerts(T) };
-  /** 그날 새벽 작업 기록을 넣고 아침 확인을 돌림. daily: 끝남 / 끝나지 않음 / 없음 */
-  const morning = async (day, { daily = "끝남", log = {}, closings = { ready: true, saved: 0, waiting: 0 } } = {}) => {
+  /** 그날 새벽 작업 기록을 넣고 아침 확인을 돌림. daily: 끝남 / 끝나지 않음 / 없음. quiet: 04:00 수집에서 값을 하나도 받지 못한 CC */
+  const morning = async (day, { daily = "끝남", log = {}, closings = { ready: true, saved: 0, waiting: 0 }, quiet = [] } = {}) => {
+    if (daily === "끝남") for (const a of T.ig_accounts) if (["active", "error", "expiring"].includes(a.status) && !quiet.includes(a.creator_id)) for (const n of [1, 2, 3]) { // 매일 수집은 어제·그제·그끄제 값을 받음
+      const date = addDays(`2027-01-${String(day).padStart(2, "0")}`, -n); if (!T.creator_daily_metrics.some((r) => r.creator_id === a.creator_id && r.date === date)) T.creator_daily_metrics.push({ creator_id: a.creator_id, date, views: 100, follows: 5 });
+    }
     if (daily !== "없음") T.ig_collect_runs.push({ id: day * 1000, job: "daily", started_at: iso(jst(day, "04:00")), finished_at: daily === "끝남" ? iso(jst(day, "04:04")) : null, log });
     if (closings) T.ig_collect_runs.push({ id: day * 1000 + 1, job: "archive", started_at: iso(jst(day, "05:20")), finished_at: iso(jst(day, "05:22")), log: { thumbs: {}, archive: {}, closings } });
     const before = posts.length, r = await alertJob(db, jst(day, "09:05"));
@@ -153,4 +157,48 @@ test("자동 작업 주소: 비밀번호가 맞아야 실행. 매일 아침, 새
   const jstMin = (c) => { const [m, h] = c.schedule.split(" ").map(Number); return ((h + 9) % 24) * 60 + m; }, at = (p) => Math.max(...crons.filter((c) => c.path === p).map(jstMin).filter((m) => m < 12 * 60));
   assert.match(mine[0].schedule, /^\d+ \d+ \* \* \*$/); assert.ok(jstMin(mine[0]) >= 8 * 60 && jstMin(mine[0]) < 11 * 60);
   for (const p of ["/api/ig/maintain", "/api/ig/cron", "/api/ig/archive-cron", "/api/ig/stories-cron"]) assert.ok(at(p) + 5 < jstMin(mine[0]), p);
+});
+
+// ── 값이 안 들어오는 CC (요청서 ⑩-B-5) ──
+test("연동은 살아 있는데 최근 3일의 조회수가 하나도 없는 CC: 「3일 이상 오류」와 같은 알림에 한 번만. 값이 다시 들어왔다가 또 끊기면 새로 알림", async () => {
+  // 인사이트만 막힘(오류로 기록되지 않음) / 04:00 수집만 실패(03:00 연결 확인이 성공할 때마다 오류 횟수가 0으로 돌아감)
+  for (const state of [{ status: "active", fail_count: 0 }, { status: "error", fail_count: 1 }]) {
+    const w = world([cc(1), cc(2)], [link(1, "active"), link(2, "active")]), off = async (day) => { Object.assign(w.acct(1), state); return (await w.morning(day, { quiet: ["id1"] })).texts; };
+    assert.deepEqual((await w.morning(5)).texts, []); assert.deepEqual([await off(6), await off(7)], [[], []]); // 1/4 값이 아직 최근 3일 안에 있음
+    const [text, ...more] = await off(8); assert.equal(more.length, 0); assert.match(text, /3일 이상/); assert.match(text, /CC001 cc1/); assert.match(text, /프로 계정/); assert.doesNotMatch(text, /cc2|끊김/);
+    assert.deepEqual([await off(9), await off(10)], [[], []]);
+    Object.assign(w.acct(1), { status: "active", fail_count: 0 }); assert.deepEqual((await w.morning(11)).texts, []); // 다시 들어옴
+    assert.deepEqual([await off(12), await off(13)], [[], []]); assert.equal((await off(14)).length, 1); assert.deepEqual(await off(15), []);
+    assert.deepEqual([...new Set(w.db.calls.filter((c) => c.op !== "select").map((c) => c.t))], ["ig_collect_runs"]); // 오류 횟수나 연동 상태는 바꾸지 않음
+  }
+});
+test("오류 3일과 값 없음에 모두 걸려도 한 번만. 한쪽이 풀려도 다른 쪽이 이어지면 다시 보내지 않고, 모두 풀렸다가 생기면 새로 알림", async () => {
+  const w = world([cc(1)], [link(1, "active")]), run = async (day, status, fail_count, quiet = []) => { Object.assign(w.acct(1), { status, fail_count }); return (await w.morning(day, { quiet })).texts; };
+  const [text, ...more] = await run(5, "error", 3, ["id1"]); assert.equal(more.length, 0); assert.equal(text.split("cc1").length, 2); // 글 하나에 이름도 한 번
+  assert.deepEqual([await run(6, "active", 0, ["id1"]), await run(7, "error", 4), await run(8, "active", 0)], [[], [], []]);
+  assert.equal((await run(9, "error", 3)).length, 1);
+});
+test("값이 없어도 알리지 않는 경우: 계약이 끝난 CC, 연동한 지 3일이 안 된 CC. 끊긴 CC는 끊김으로만", async () => {
+  const w = world([cc(1, { contract_state: "ended" }), cc(2), cc(3), cc(4)], [link(1, "active"), link(2, "active", { linked_at: iso(jst(5, "09:10")) }), link(3, "disconnected"), link(4, "active", { linked_at: iso(jst(5, "09:00")) })]), off = { quiet: ["id1", "id2", "id3", "id4"] };
+  const { texts } = await w.morning(8, off); assert.equal(texts.length, 1); // 09:05에 확인
+  assert.match(texts[0], /끊김\*: CC003 cc3\n/); assert.match(texts[0], /3일 이상 이어짐\*: CC004 cc4\n/); assert.doesNotMatch(texts[0], /cc1|cc2/);
+  const next = (await w.morning(9, off)).texts; assert.equal(next.length, 1); assert.match(next[0], /cc2/); assert.doesNotMatch(next[0], /cc[134]/);
+});
+test("그날 매일 수집이 끝나지 않았으면 건너뜀. 이미 보낸 것을 풀린 것으로 보지도 않음", async () => {
+  const w = world([cc(1), cc(2)], [link(1, "active"), link(2, "active")]), off = { quiet: ["id1", "id2"] };
+  assert.match((await w.morning(5, { quiet: ["id1"] })).texts[0], /cc1/); assert.deepEqual([(await w.morning(6, off)).texts, (await w.morning(7, off)).texts], [[], []]);
+  for (const [day, daily] of [[8, "끝나지 않음"], [9, "없음"]]) for (const t of (await w.morning(day, { ...off, daily })).texts) { assert.match(t, /매일 수집/); assert.doesNotMatch(t, /cc\d/); } // cc2도 3일째지만 그날은 알 수 없음
+  const { texts } = await w.morning(10, off); assert.equal(texts.length, 1); assert.match(texts[0], /cc2/); assert.doesNotMatch(texts[0], /cc1/);
+});
+test("일별 값을 읽지 못한 날: 나머지는 알리고, 전에 보낸 것은 기억해 두어 다시 보내지 않음. 오류 원문은 남기지 않음", async () => {
+  const opts = {}, w = world([cc(1), cc(2)], [link(1, "active"), link(2, "active")], opts), off = { quiet: ["id1"] };
+  assert.equal((await w.morning(5, off)).texts.length, 1);
+  opts.fail = { "creator_daily_metrics.select": "canary raw error text" }; w.acct(2).status = "disconnected";
+  const { r, texts } = await w.morning(6, off); assert.equal(texts.length, 1); assert.match(texts[0], /끊김\*: CC002 cc2/); assert.doesNotMatch(texts[0], /cc1/); assert.match(r.error, /일별/);
+  assert.doesNotMatch(JSON.stringify([r, w.T.ig_collect_runs]), /canary/); opts.fail = {}; assert.deepEqual((await w.morning(7, off)).texts, []);
+});
+test("값이 들어왔는지는 조회수로 봄: 팔로우 수만 들어오면 알리고, 조회수가 0인 날은 값이 들어온 것으로 봄", async () => {
+  const w = world([cc(1), cc(2)], [link(1, "active"), link(2, "active")]);
+  w.T.creator_daily_metrics.push({ creator_id: "id1", date: "2027-01-04", views: null, follows: 5 }, { creator_id: "id2", date: "2027-01-02", views: 0, follows: null }, { creator_id: "id1", date: "2027-01-01", views: 9 }, { creator_id: "id1", date: "2027-01-05", views: 9 }); // 1/1과 오늘(1/5)은 최근 3일이 아님
+  const { texts } = await w.morning(5, { quiet: ["id1", "id2"] }); assert.equal(texts.length, 1); assert.match(texts[0], /cc1/); assert.doesNotMatch(texts[0], /cc2/);
 });
