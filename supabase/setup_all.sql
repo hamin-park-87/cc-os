@@ -294,16 +294,17 @@ create policy assignments_brand on assignments for select using (brand_id in (se
 create policy assignments_creator on assignments for select using (creator_id = my_creator_id());
 
 -- contents: admin 전체 / brand 자기 브랜드 콘텐츠 / creator 본인 콘텐츠
-create policy contents_admin on contents for all using (is_admin()) with check (is_admin());
+-- (contents·메트릭은 줄이 많아서, 권한 확인을 (select …)로 감싸 조회 한 번에 한 번만 하게 함 = rls_speed.sql)
+create policy contents_admin on contents for all using ((select is_admin())) with check ((select is_admin()));
 create policy contents_brand on contents for select using (brand_id in (select my_brand_ids()));
-create policy contents_creator on contents for select using (creator_id = my_creator_id());
+create policy contents_creator on contents for select using (creator_id = (select my_creator_id()));
 
 -- 메트릭 스냅샷: 소유 콘텐츠 따라감
-create policy metrics_admin on content_metric_snapshots for all using (is_admin()) with check (is_admin());
+create policy metrics_admin on content_metric_snapshots for all using ((select is_admin())) with check ((select is_admin()));
 create policy metrics_brand on content_metric_snapshots for select using (
   content_id in (select id from contents where brand_id in (select my_brand_ids())));
 create policy metrics_creator on content_metric_snapshots for select using (
-  content_id in (select id from contents where creator_id = my_creator_id()));
+  content_id in (select c.id from contents c where c.creator_id = (select my_creator_id())));
 
 -- 계정/오디언스 스냅샷: 개인 데이터 → 본인 + admin만 (브랜드 비공개, [미결 E])
 create policy acct_snap_admin on creator_account_snapshots for all using (is_admin()) with check (is_admin());
