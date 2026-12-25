@@ -1,6 +1,6 @@
 // 인사이트 화면 계산 (요청서 ⑦-3). 화면·DB와 분리된 순수 계산만 — 서버(/api/insights)와 테스트가 씀.
 // 원칙: 도달은 중앙값 · 비율은 합계÷합계(도달 없는 게시물 제외) · 값이 없으면 0이 아니라 null · 금액은 다루지 않음
-import { addDays, ARCHIVE_SINCE, diffDays, elapsedDays, followerPoints, inRuns, pointAt, zeroRuns, type LatestMetric } from "@/lib/ig/rules";
+import { addDays, ARCHIVE_SINCE, coveredDays, diffDays, elapsedDays, followerPoints, inRuns, monthEnd, pointAt, zeroRuns, type LatestMetric } from "@/lib/ig/rules";
 import { accuracy, estimateFollowers, type Accuracy, type DailyRow, type HideReason } from "./estimate";
 
 export type PeriodKey = "7d" | "30d" | "this_month" | "last_month" | "all";
@@ -19,8 +19,10 @@ export function periodRange(key: PeriodKey, today: string): Period {
 }
 
 // ── 입력 (서버가 DB에서 모은 CC 1명분) ──
-export type RawPost = { id: string; kind: string; brand: string | null; title: string; permalink: string | null; thumb: string | null; day: string | null; m: LatestMetric };
-export type RawMonth = { month: string } & Partial<Record<"reach" | "reach_followers" | "reach_non_followers" | "views" | "accounts_engaged" | "profile_links_taps", number | null>>;
+/** tagged: PR 카드가 없는 일반 투고인데 캡션에 #PR·#ad·#광고가 있음. 캡션 원문은 서버 밖으로 보내지 않으므로 여기에 담지 않음 */
+export type RawPost = { id: string; kind: string; tagged?: boolean; brand: string | null; title: string; permalink: string | null; thumb: string | null; day: string | null; m: LatestMetric };
+/** metrics_captured_at: 월간 값을 받은 시각. until: 달 중간(계약 종료일)까지만 받았을 때 그 마지막 날 */
+export type RawMonth = { month: string; metrics_captured_at?: string | null; until?: string | null } & Partial<Record<"reach" | "reach_followers" | "reach_non_followers" | "views" | "accounts_engaged" | "profile_links_taps", number | null>>;
 export type Split = { female: number | null; unknown: number | null; ages: [string, number][] };
 export type RawAudience = Split & { countries: [string, number][]; cities: [string, number][]; date: string };
 export type RawEngaged = Split & { date: string; timeframe: string | null };
@@ -32,6 +34,7 @@ export type RawCreator = {
   followers: { date: string; followers: number | null }[];
   daily: DailyRow[];
   contractStart?: string | null; // 운영진에게만 (열람자에게는 보내지 않음)
+  closed?: ({ month: string } & Omit<MonthFigures, "follows" | "unfollows">)[]; // 저장된 월 마감 기록 (최근 두 달)
   months: RawMonth[]; posts: RawPost[]; audience: RawAudience | null; engaged: RawEngaged | null;
   stories?: StoryView[]; // 최신순
 };
@@ -65,13 +68,15 @@ export function postStats(posts: RawPost[]): PostStats {
 }
 
 const code = (u: string | null) => u?.match(/\/(?:reels?|p|tv)\/([A-Za-z0-9_-]+)/)?.[1] ?? null;
-const isPr = (p: { kind: string }) => p.kind !== "own";
+const hasCard = (p: { kind: string }) => p.kind !== "own";
+/** 인사이트에서 PR로 계산하는 게시물: PR 카드가 있거나, 캡션에 #PR이 있는 일반 투고. 평가·이행률·정산은 이 판정을 쓰지 않음(contents.kind 그대로) */
+export const isPr = (p: { kind: string; tagged?: boolean }) => hasCard(p) || !!p.tagged;
 /** 같은 게시물이 PR 카드와 일반 투고로 두 번 있으면 PR 카드만 남기고 지표를 합침 (DB에서 합치기 전에도 두 번 세지 않게) */
 export function dedupePosts(posts: RawPost[]): RawPost[] {
   const prBy = new Map<string, RawPost>();
-  const out = posts.filter(isPr).map((p) => ({ ...p, m: { ...p.m } }));
+  const out = posts.filter(hasCard).map((p) => ({ ...p, m: { ...p.m } }));
   for (const p of out) { const c = code(p.permalink); if (c) prBy.set(c, p); }
-  for (const o of posts.filter((p) => !isPr(p))) {
+  for (const o of posts.filter((p) => !hasCard(p))) {
     const c = code(o.permalink), pr = c ? prBy.get(c) : undefined;
     if (!pr) { out.push(o); continue; }
     for (const [k, v] of Object.entries(o.m)) if (v != null && pr.m[k as keyof LatestMetric] == null) (pr.m as Record<string, unknown>)[k] = v;
@@ -97,14 +102,41 @@ function prepared(raw: RawCreator, key: PeriodKey): RawPost[] {
   return visible(raw, key) ? ps : ps.map((p) => ({ ...p, m: publicOnly(p.m) }));
 }
 const within = (posts: RawPost[], a: string, b: string) => posts.filter((p) => p.day && p.day >= a && p.day <= b);
-const prevMonthOf = (ym: string) => addDays(ym + "-01", -1).slice(0, 7);
+export const prevMonthOf = (ym: string) => addDays(ym + "-01", -1).slice(0, 7);
 
-export type MonthView = { month: string; reach: number | null; nonFollowerPct: number | null; views: number | null; engaged: number | null; linkTaps: number | null };
+// ── 월 값 (요청서 ⑩-A-1): 월 마감 기록과 「계정 성과 (월간)」 카드가 함께 쓰는 계산. 두 곳의 숫자가 달라지지 않게 여기서만 계산함 ──
+/** 그 달에서 셀 마지막 날(월말, 계약이 달 중간에 끝났으면 종료일). 그 달 전에 끝났으면 null */
+export function lastDayOf(raw: Pick<RawCreator, "contractState" | "contractEndedOn">, month: string): string | null {
+  const end = monthEnd(month), stop = raw.contractState === "ended" ? raw.contractEndedOn : null;
+  return !stop || stop >= end ? end : stop < month + "-01" ? null : stop;
+}
+/** 쓸 수 있는 월간 값과 그 값이 덮은 날 수. 계약 종료일 뒤까지 들어간 값은 쓰지 않음 */
+export function monthRow(raw: RawCreator, month: string): { m: RawMonth; days: number } | null {
+  const m = raw.months.find((x) => x.month === month), last = lastDayOf(raw, month), days = coveredDays(month, m?.until);
+  return m && last && days <= +last.slice(8, 10) ? { m, days } : null;
+}
+/** views_days: 조회수에 들어간 날 수. reach_days: 도달·반응한 계정 수가 덮은 날 수 */
+export type MonthFigures = Record<"views" | "views_days" | "reach" | "reach_days" | "accounts_engaged" | "follows" | "unfollows", number | null>;
+/** 조회수: 그 달 모든 날의 일별 값이 있으면 합계(31일인 달도 31일치), 하루라도 없으면 월간 값.
+ *  팔로우·언팔로우: 일별 합계, 하루라도 없으면 비움. 도달·반응한 계정 수: 같은 사람을 한 번만 센 값이라 더할 수 없음 → 월간 값 그대로 */
+export function monthFigures(raw: RawCreator, month: string): MonthFigures {
+  const first = month + "-01", last = lastDayOf(raw, month), row = monthRow(raw, month), m = row?.m;
+  const daily = last ? raw.daily.filter((d) => d.date >= first && d.date <= last) : [], days = last ? +last.slice(8, 10) : 0;
+  const whole = daily.length === days && !zeroRuns(raw.daily).some(([a, b]) => a <= last! && b >= first); // 「확인 필요」 구간이 걸친 달은 더하지 않음
+  const sum = (k: "views" | "follows" | "unfollows") => (last && whole && daily.every((d) => d[k] != null) ? daily.reduce((s, d) => s + d[k]!, 0) : null);
+  const views = sum("views"), reach = m?.reach ?? null, engaged = m?.accounts_engaged ?? null;
+  return { views: views ?? m?.views ?? null, views_days: views != null ? days : m?.views != null ? row!.days : null,
+    reach, accounts_engaged: engaged, reach_days: reach != null || engaged != null ? row!.days : null, follows: sum("follows"), unfollows: sum("unfollows") };
+}
+
+/** viewsDays·reachDays: 며칠치인지 (달의 날 수보다 적으면 화면에 「1~30일 기준」을 붙임. reachDays는 도달·비팔로워 비중·반응한 계정 수·링크 클릭) */
+export type MonthView = { month: string } & Record<"reach" | "nonFollowerPct" | "views" | "engaged" | "linkTaps" | "viewsDays" | "reachDays", number | null>;
 function monthView(raw: RawCreator, month: string, show: boolean): MonthView | null {
-  const m = show ? raw.months.find((x) => x.month === month) : undefined;
-  if (!m) return null;
-  const all = m.reach_followers != null && m.reach_non_followers != null ? m.reach_followers + m.reach_non_followers : 0;
-  return { month, reach: m.reach ?? null, nonFollowerPct: all ? r1((m.reach_non_followers! / all) * 100) : null, views: m.views ?? null, engaged: m.accounts_engaged ?? null, linkTaps: m.profile_links_taps ?? null };
+  if (!show) return null;
+  const f = raw.closed?.find((x) => x.month === month) ?? monthFigures(raw, month), row = monthRow(raw, month), m = row?.m; // 마감된 달은 마감 기록의 숫자 그대로
+  const all = m?.reach_followers != null && m.reach_non_followers != null ? m.reach_followers + m.reach_non_followers : 0;
+  const v = { reach: f.reach, nonFollowerPct: all ? r1((m!.reach_non_followers! / all) * 100) : null, views: f.views, engaged: f.accounts_engaged, linkTaps: m?.profile_links_taps ?? null };
+  return Object.values(v).some((x) => x != null) ? { month, ...v, viewsDays: f.views_days, reachDays: f.reach_days ?? row?.days ?? null } : null;
 }
 /** 데이터 기준일: 팔로워·게시물 지표 중 가장 최근에 받은 날 */
 function basisDay(raw: RawCreator, last: string | null): string | null {
@@ -112,15 +144,17 @@ function basisDay(raw: RawCreator, last: string | null): string | null {
   return [...days, ...(last ? [last] : [])].sort().at(-1) ?? null;
 }
 
-export type PostView = { id: string; pr: boolean; brand: string | null; title: string; permalink: string | null; thumb: string | null; day: string; elapsed: number | null;
+/** noCard: PR 카드 없이 캡션의 #PR로 판정한 게시물 (운영진에게만 보냄) */
+export type PostView = { id: string; pr: boolean; noCard?: true; brand: string | null; title: string; permalink: string | null; thumb: string | null; day: string; elapsed: number | null;
   views: number | null; reach: number | null; likes: number | null; comments: number | null; saveRate: number | null; shareRate: number | null; engRate: number | null; watch: number | null; skipRate: number | null };
-const postView = (p: RawPost): PostView => {
+const noCard = (p: RawPost, staff: boolean) => (staff && !hasCard(p) && p.tagged ? { noCard: true as const } : {});
+const postView = (p: RawPost, staff: boolean): PostView => {
   const s = postStats([p]);
-  return { id: p.id, pr: isPr(p), brand: p.brand, title: p.title, permalink: p.permalink, thumb: p.thumb, day: p.day!, elapsed: p.m.captured_at ? Math.max(0, elapsedDays(p.day!, p.m.captured_at)) : null,
+  return { id: p.id, pr: isPr(p), ...noCard(p, staff), brand: p.brand, title: p.title, permalink: p.permalink, thumb: p.thumb, day: p.day!, elapsed: p.m.captured_at ? Math.max(0, elapsedDays(p.day!, p.m.captured_at)) : null,
     views: p.m.views ?? null, reach: p.m.reach ?? null, likes: p.m.likes ?? null, comments: p.m.comments ?? null, saveRate: s.saveRate, shareRate: s.shareRate, engRate: s.engRate, watch: p.m.avg_watch_time ?? null, skipRate: p.m.skip_rate ?? null };
 };
 /** followers: 실제 기록만. est: 추정 (실제 기록이 없는 날에만, 「전체 기간」에서만). check: 모든 값이 0인 날이 7일 이상 이어져 확인이 필요한 날 */
-export type DayView = { date: string; followers: number | null; est: number | null; check?: true; change: number | null; follows: number | null; unfollows: number | null; posts: { title: string; pr: boolean }[] };
+export type DayView = { date: string; followers: number | null; est: number | null; check?: true; change: number | null; follows: number | null; unfollows: number | null; posts: { title: string; pr: boolean; noCard?: true }[] };
 
 // 자동 요약: 문장은 화면에서 언어에 맞게 만듦
 export type SummaryItem = { k: "nodata" }
@@ -143,12 +177,13 @@ const head = (r: RawCreator): Head => ({ id: r.id, code: r.code, name: r.name, h
 export type CreatorInsight = Head & {
   period: Period; basis: string | null; now: PeriodStats; prev: PeriodStats; days: DayView[];
   month: MonthView | null; monthPrev: MonthView | null; monthKey: string;
-  posts: PostView[]; pr: PostStats; own: PostStats; brands: ({ brand: string } & PostStats)[];
+  posts: PostView[]; pr: PostStats; own: PostStats; brands: ({ brand: string; noCard?: true } & PostStats)[];
   audience: RawAudience | null; engaged: RawEngaged | null; summary: SummaryItem[]; stories: StoryView[];
   stored: boolean; // 연결은 끊겼지만 받아 둔 기록을 보여 주는 중
   est: { from: string; followers: number; change: number | null; changePct: number | null } | null; estHide: HideReason | null; contractStart?: string | null;
 };
-export function buildCreator(raw: RawCreator, key: PeriodKey, today: string): CreatorInsight {
+/** staff: 운영진이 보는 화면. 열람자에게는 「카드 없음」 표시를 보내지 않음 */
+export function buildCreator(raw: RawCreator, key: PeriodKey, today: string, staff = false): CreatorInsight {
   const period = periodRange(key, today), posts = prepared(raw, key), show = visible(raw, key), whole = key === "all";
   const cur = within(posts, period.start, period.end), old = within(posts, period.prevStart, period.prevEnd);
   const now = { ...postStats(cur), ...followerChange(raw, period.start, period.end, whole) };
@@ -161,17 +196,19 @@ export function buildCreator(raw: RawCreator, key: PeriodKey, today: string): Cr
   const days = Array.from({ length: period.days }, (_, i): DayView => {
     const date = addDays(period.start, i), a = fol.get(date), b = fol.get(addDays(date, -1)), check = show && inRuns(runs, date), d = show && !check ? daily.get(date) : undefined;
     return { date, followers: a ?? null, est: a == null ? est.get(date) ?? null : null, ...(check ? { check } : {}), change: a != null && b != null ? a - b : null, follows: d?.follows ?? null, unfollows: d?.unfollows ?? null,
-      posts: cur.filter((p) => p.day === date).map((p) => ({ title: p.title, pr: isPr(p) })) };
+      posts: cur.filter((p) => p.day === date).map((p) => ({ title: p.title, pr: isPr(p), ...noCard(p, staff) })) };
   });
   const prs = cur.filter(isPr), pr = postStats(prs), own = postStats(cur.filter((p) => !isPr(p)));
-  const names = [...new Set(prs.map((p) => p.brand ?? "—"))];
-  const views = cur.map(postView);
+  // 브랜드별: 이름을 모르는 것은 「—」. 카드 없는 PR은 운영진에게만 따로 묶어 보여 줌
+  const groups = new Map<string, { brand: string; noCard?: true; list: RawPost[] }>();
+  for (const p of prs) { const g = { brand: p.brand ?? "—", ...noCard(p, staff) }, k = JSON.stringify(g); groups.set(k, { ...g, list: [...(groups.get(k)?.list ?? []), p] }); }
+  const views = cur.map((p) => postView(p, staff));
   const monthKey = prevMonthOf(today.slice(0, 7));
   return {
     ...head(raw), period, basis: basisDay(raw, now.followersAt), now, prev, days,
     month: monthView(raw, monthKey, show), monthPrev: monthView(raw, prevMonthOf(monthKey), show), monthKey,
     posts: views, pr, own,
-    brands: names.map((brand) => ({ brand, ...postStats(prs.filter((p) => (p.brand ?? "—") === brand)) })).sort((a, b) => b.posts - a.posts || a.brand.localeCompare(b.brand)),
+    brands: [...groups.values()].map(({ list, ...g }) => ({ ...g, ...postStats(list) })).sort((a, b) => b.posts - a.posts || a.brand.localeCompare(b.brand)),
     audience: show ? raw.audience : null, engaged: show ? raw.engaged : null, summary: summarize(now, prev, pr, own, views),
     stories: show ? raw.stories ?? [] : [], stored: show && !raw.connected, estHide,
     est: firstEst ? { from: firstEst[0], followers: firstEst[1], change: now.followers == null ? null : now.followers - firstEst[1], changePct: now.followers == null ? null : r2(((now.followers - firstEst[1]) / firstEst[1]) * 100) } : null,

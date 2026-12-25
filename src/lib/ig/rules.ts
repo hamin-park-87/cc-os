@@ -15,6 +15,10 @@ export function isoTime(ts?: string | null): string | null {
 }
 export const addDays = (day: string, n: number) => new Date(Date.parse(day + "T00:00:00Z") + n * DAY).toISOString().slice(0, 10);
 export const diffDays = (from: string, to: string) => Math.round((Date.parse(to + "T00:00:00Z") - Date.parse(from + "T00:00:00Z")) / DAY);
+/** 그 달의 마지막 날 */
+export const monthEnd = (month: string) => addDays(addDays(month + "-01", 32).slice(0, 7) + "-01", -1);
+/** 월간 값이 1일부터 며칠까지 덮는지. 인스타는 한 번에 30일까지만 주므로 31일인 달은 30. until: 달 중간까지만 받았을 때 그 마지막 날 */
+export const coveredDays = (month: string, until?: string | null) => Math.min(30, +(until ?? monthEnd(month)).slice(8, 10));
 
 // ── 과거분 채우기 (요청서 ⑨) ──
 /** 과거 데이터를 모으기 시작하는 날. 계약일이 더 빠르면 계약일부터 */
@@ -110,6 +114,9 @@ export function mergeLatest(rows: Record<string, unknown>[]): Map<string, Latest
   }
   return out;
 }
+
+/** 캡션에 PR 표시(#PR · #ad · #광고)가 있는지. 대소문자·전각(＃ＰＲ)·띄어쓰기(# PR)를 같게 봄. 영문자가 이어지는 태그(#prada, #adidas)는 아님 */
+export const isPrCaption = (caption: unknown) => /#[ \t]*(?:(?:pr|ad)(?!\p{Script=Latin})|광고)/iu.test(String(caption ?? "").normalize("NFKC"));
 
 /** 합쳐져서 숨겨야 하는 일반 투고 (own 행이 canceled가 되는 경우는 PR 카드와 합쳤을 때뿐) */
 export const isMergedOwn = (c: { kind?: string | null; status?: string | null }) => c.kind === "own" && c.status === "canceled";

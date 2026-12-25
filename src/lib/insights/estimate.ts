@@ -3,7 +3,7 @@
 // ⚠ 추정은 항상 실제 기록과 다른 칸(est)으로 다룸. 실제 기록이 있는 날은 추정하지 않음.
 import { addDays, diffDays, followerPoints, inRuns, zeroRuns, type FollowerPoint } from "@/lib/ig/rules";
 
-export type DailyRow = { date: string; follows: number | null; unfollows: number | null } & Partial<Record<"reach" | "views" | "accounts_engaged" | "total_interactions", number | null>>;
+export type DailyRow = { date: string; follows: number | null; unfollows: number | null; captured_at?: string | null } & Partial<Record<"reach" | "views" | "accounts_engaged" | "total_interactions", number | null>>;
 /** 그날의 순증가. 한쪽이라도 없거나 확인 필요 구간이면 계산하지 않음(없는 값을 0으로 보지 않음) */
 function netByDay(daily: DailyRow[]): Map<string, number> {
   const runs = zeroRuns(daily), out = new Map<string, number>();

@@ -1320,7 +1320,7 @@ function CollectModal({ creator: c, det, v4Ready, onClose }: { creator: Creator;
   const rows: [string, string | null, string][] = [
     [T("게시물"), localDT(latest) ?? null, T("최근 14일은 매일, 최근 60일은 1일·16일")],
     [T("일별"), localDT(det?.last_daily_at) ?? null, det?.daily_backfill_date ? `${T("과거분")} ${det.daily_backfill_date}~ ${det.daily_backfill_done ? T("완료") : T("진행 중")}` : T("매일 최근 3일을 다시 받음")],
-    [T("월간"), det?.last_account_month ?? null, T("매월 1일에 지난달분")],
+    [T("월간"), det?.last_account_month ?? null, T("매월 1일에 지난달분, 3일 이후 한 번 더")],
     [T("구성"), det?.last_audience ?? null, det?.engaged_timeframe ? T("반응한 사람 구성 포함") : T("반응한 사람 구성 없음 (반응이 적거나 미지원)")],
     [T("스토리"), localDT(det?.last_story_at) ?? null, det?.story_error ? `${T("수집 실패")}: ${det.story_error.slice(0, 120)}` : T("6시간마다")],
   ];

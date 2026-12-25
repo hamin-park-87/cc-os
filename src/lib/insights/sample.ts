@@ -14,10 +14,10 @@ export function sampleRaw(creators: Creator[], today: string): RawCreator[] {
       const date = addDays(today, -i), d = rnd(-12, 40);
       if (i < 14 || (i > 19 && i <= 95)) followers.push({ date, followers: f }); // 6일치 비움 → 선이 끊기는지 확인
       f -= d;
-      if (connected && i !== 180) daily.push({ date, follows: d + 15, unfollows: 15 });
+      if (connected && i !== 180) daily.push({ date, follows: d + 15, unfollows: 15, views: n % 3 === 1 && i % 29 === 0 ? null : 9000 + ((i * 7919) % 9000) }); // 하루가 빠진 CC는 조회수가 월간 값(1~30일 기준)으로 나오는지 확인
       if (rnd(0, 2) === 0) {
         const reach = rnd(1500, 60000), pr = rnd(0, 3) === 0;
-        posts.push({ id: `${c.id}-${i}`, kind: pr ? "pr" : "own", brand: pr ? ["abib", "naming", "amuse"][rnd(0, 2)] : null, title: pr ? "브랜드 콘텐츠" : `데일리 메이크업 ${i}`, permalink: `https://www.instagram.com/reel/SAMPLE${n}_${i}/`, thumb: null, day: date,
+        posts.push({ id: `${c.id}-${i}`, kind: pr ? "pr" : "own", ...(!pr && i % 8 === 0 ? { tagged: true } : {}), brand: pr ? ["abib", "naming", "amuse"][rnd(0, 2)] : null, title: pr ? "브랜드 콘텐츠" : `데일리 메이크업 ${i}`, permalink: `https://www.instagram.com/reel/SAMPLE${n}_${i}/`, thumb: null, day: date,
           m: { captured_at: `${addDays(today, -1)}T00:00:00Z`, reach, views: Math.round(reach * 1.4), likes: Math.round(reach * 0.03), comments: rnd(0, 60), saved: i % 7 ? Math.round(reach * rnd(5, 30) / 1000) : null, shares: Math.round(reach * rnd(1, 12) / 1000), avg_watch_time: rnd(30, 120) / 10, skip_rate: rnd(250, 600) / 10 } });
       }
     }
