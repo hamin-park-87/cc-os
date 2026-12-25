@@ -1,7 +1,8 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { CONNECTED, prevMonth } from "@/lib/ig/collect";
-import { addDays, isMergedOwn, isPrCaption, postedDay } from "@/lib/ig/rules";
+import { addDays, ARCHIVE_SINCE, isMergedOwn, isPrCaption, postedDay } from "@/lib/ig/rules";
 import { audienceFromRow } from "@/lib/ig/sync";
+import type { Closing } from "./closingRow";
 import { latestMetrics } from "./latest";
 import type { Period, RawAudience, RawCreator, RawEngaged, RawMonth, RawPost, StoryView } from "./calc";
 
@@ -22,9 +23,20 @@ const POST = "id, creator_id, kind, status, product, caption, brand_id, permalin
 /** 월간 값·월 마감 기록까지 거슬러 갈 날짜. 달 경계에 걸친 「모두 0인 날」 구간을 알아보도록 7일 더 */
 const EDGE = 7;
 
+const CLOSING = "creator_id, month, followers_start, followers_start_date, followers_end, followers_end_date, followers_change, followers_start_est, followers_end_est, posts, reach, views, accounts_engaged, save_rate, share_rate, top_posts, female_pct, female_date, needs_check, retro";
+/** 저장된 월 마감 기록 전부. insights_closing_v2.sql 실행 전이면 새 칸 없이, 표가 없으면 error */
+export async function loadClosings(admin: SupabaseClient, ids?: string[]): Promise<{ rows: Closing[]; error: string | null }> {
+  const read = (cols: string) => pages((a, b) => { const q = admin.from("creator_month_closings").select(cols); return (ids ? q.in("creator_id", ids) : q).order("creator_id").order("month").range(a, b); });
+  const n = (v: unknown) => (v == null ? null : Number(v)); // 소수 칸은 글자로 옴
+  let r = await read(CLOSING + ", views_days, reach_days, follows, unfollows");
+  if (r.error) r = await read(CLOSING);
+  return { rows: r.error ? [] : (r.rows.map((x) => ({ ...x, save_rate: n(x.save_rate), share_rate: n(x.share_rate) })) as unknown as Closing[]), error: r.error };
+}
+
 /** 인사이트 계산에 필요한 원본을 서버에서 모음. creatorId를 주면 그 CC만. withContract: 계약 시작일 포함 (운영진 화면만) */
 export async function loadRaw(admin: SupabaseClient, period: Period, creatorId?: string, withContract = false): Promise<RawCreator[]> {
-  const last = prevMonth(), from = [addDays(period.prevStart, -EDGE), addDays(last + "-01", -31 - EDGE)].sort()[0]; // 전월 1일의 월간 성과·일별 값까지
+  // 팔로워·일별 값은 항상 6/1부터 읽음: 추정을 보여 줄지(오차·뒤바뀜) 판단이 기간마다 달라지지 않게. 전월 1일의 월간 성과도 여기에 들어 있음
+  const last = prevMonth(), from = [period.prevStart, addDays(last + "-01", -31), ARCHIVE_SINCE].map((d) => addDays(d, -EDGE)).sort()[0];
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const pick = (q: any, k = "creator_id") => (creatorId ? q.eq(k, creatorId) : q);
   const snaps = (cols: string) => pages((a, b) => pick(admin.from("creator_account_snapshots").select(cols)).gte("date", from).order("creator_id").order("date").range(a, b));
@@ -64,7 +76,7 @@ export async function loadRaw(admin: SupabaseClient, period: Period, creatorId?:
     }
     return {
       id, code: (c.code as string) ?? null, name: String(c.name), handle: (c.handle as string) ?? null, dormant: !!c.dormant, contractState: c.contract_state === "ended" ? "ended" : "active", contractEndedOn: ((c.contract_ended_on ?? (c.contract_state === "ended" ? c.contract_end : null)) as string) ?? null,
-      connected: CONNECTED.includes(status.get(id) ?? ""),
+      connected: CONNECTED.includes(status.get(id) ?? ""), ...(status.has(id) ? {} : { noLink: true as const }),
       followers: (F.get(id) ?? []).map((r) => ({ date: String(r.date).slice(0, 10), followers: r.followers as number | null })),
       ...(withContract ? { contractStart: c.contract_date ? String(c.contract_date).slice(0, 10) : null } : {}),
       daily: (D.get(id) ?? []).map((r) => ({ ...r, date: String(r.date).slice(0, 10) }) as RawCreator["daily"][number]),

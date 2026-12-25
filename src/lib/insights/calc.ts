@@ -30,7 +30,7 @@ export type RawEngaged = Split & { date: string; timeframe: string | null };
 export type StoryView = { id: string; postedAt: string | null; insufficient: boolean } & Record<"views" | "reach" | "shares" | "profile_visits" | "follows" | "tap_forward" | "tap_back" | "tap_exit" | "swipe_forward", number | null>;
 export type RawCreator = {
   id: string; code: string | null; name: string; handle: string | null; dormant: boolean; contractState: "active" | "ended"; contractEndedOn: string | null;
-  connected: boolean;
+  connected: boolean; noLink?: true; // noLink: 인스타를 연동한 적이 없음
   followers: { date: string; followers: number | null }[];
   daily: DailyRow[];
   contractStart?: string | null; // 운영진에게만 (열람자에게는 보내지 않음)
@@ -87,13 +87,25 @@ export function dedupePosts(posts: RawPost[]): RawPost[] {
 // 연결이 끊긴 CC는 공개 데이터(좋아요·댓글)만 남김
 const publicOnly = (m: LatestMetric): LatestMetric => ({ likes: m.likes, comments: m.comments, captured_at: m.captured_at });
 
-export type PeriodStats = PostStats & { followers: number | null; followersAt: string | null; followersFrom: string | null; change: number | null; changePct: number | null };
-function followerChange(raw: RawCreator, start: string, end: string, whole = false) {
-  // whole(전체 기간): 6/1에는 실제 기록이 없으므로 「가장 이른 실제 기록」과 비교. 추정값은 쓰지 않음
-  const pts = followerPoints(raw.followers), last = pointAt(pts, end), base = whole ? pts.find((p) => p.date >= start) : pointAt(pts, addDays(start, -1));
-  const ok = last && base && last.date > base.date;
-  return { followers: last?.followers ?? null, followersAt: last?.date ?? null, followersFrom: ok ? base.date : null,
-    change: ok ? last.followers - base.followers : null, changePct: ok ? r2(((last.followers - base.followers) / base.followers) * 100) : null };
+/** 추정으로 계산한 기간 증감 (요청서 ⑩-B-2). followers: 끝날의 실제 기록이 없을 때만 */
+export type ChangeEst = Record<"followers" | "change" | "changePct", number | null>;
+/** followers·change: 실제 기록만. est: 실제 기록만으로 기간 증감을 계산할 수 없을 때만 (화면에 「추정」을 붙임) */
+export type PeriodStats = PostStats & { followers: number | null; followersAt: string | null; followersFrom: string | null; change: number | null; changePct: number | null; est: ChangeEst | null };
+/** 추정 팔로워 (날짜 → 값). 숨기는 조건(비교할 날 부족·오차 2% 초과·뒤바뀜 의심)에 걸리면 비어 있음 */
+function estimated(raw: RawCreator, since: string): { hide: HideReason | null; by: Map<string, number> } {
+  const hide = accuracy(raw.followers, raw.daily).hide;
+  return { hide, by: new Map((hide ? [] : estimateFollowers(raw.followers, raw.daily, since)).map((p) => [p.date, p.followers])) };
+}
+/** whole(전체 기간): 6/1에는 실제 기록이 없으므로 「가장 이른 실제 기록」과 비교. 추정값은 쓰지 않음 */
+function followerChange(raw: RawCreator, start: string, end: string, by: Map<string, number>, whole = false) {
+  const before = addDays(start, -1), pts = followerPoints(raw.followers), last = pointAt(pts, end), base = whole ? pts.find((p) => p.date >= start) : pointAt(pts, before);
+  const ok = last && base && last.date > base.date, diff = (a: number, b: number) => ({ change: a - b, changePct: r2(((a - b) / b) * 100) });
+  let est: ChangeEst | null = null;
+  if (!whole && !(last && base)) { // 실제 기록이 한쪽이라도 없을 때만
+    const e = last ? null : by.get(end) ?? null, a = last?.followers ?? e, b = base?.followers ?? by.get(before);
+    if (e != null || (a != null && b != null)) est = { followers: e, ...(a != null && b != null ? diff(a, b) : { change: null, changePct: null }) };
+  }
+  return { followers: last?.followers ?? null, followersAt: last?.date ?? null, followersFrom: ok ? base.date : null, ...(ok ? diff(last.followers, base.followers) : { change: null, changePct: null }), est };
 }
 /** 연결이 끊겨도 「전체 기간」에서는 그동안 받아 둔 기록을 그대로 보여 줌 */
 const visible = (raw: RawCreator, key: PeriodKey) => raw.connected || key === "all";
@@ -105,10 +117,10 @@ const within = (posts: RawPost[], a: string, b: string) => posts.filter((p) => p
 export const prevMonthOf = (ym: string) => addDays(ym + "-01", -1).slice(0, 7);
 
 // ── 월 값 (요청서 ⑩-A-1): 월 마감 기록과 「계정 성과 (월간)」 카드가 함께 쓰는 계산. 두 곳의 숫자가 달라지지 않게 여기서만 계산함 ──
-/** 그 달에서 셀 마지막 날(월말, 계약이 달 중간에 끝났으면 종료일). 그 달 전에 끝났으면 null */
-export function lastDayOf(raw: Pick<RawCreator, "contractState" | "contractEndedOn">, month: string): string | null {
-  const end = monthEnd(month), stop = raw.contractState === "ended" ? raw.contractEndedOn : null;
-  return !stop || stop >= end ? end : stop < month + "-01" ? null : stop;
+/** 그 달에서 셀 마지막 날(월말, 계약이 달 중간에 끝났으면 종료일, cut이 있으면 그날까지). 그 달 전에 끝났으면 null */
+export function lastDayOf(raw: Pick<RawCreator, "contractState" | "contractEndedOn">, month: string, cut?: string): string | null {
+  const end = [monthEnd(month), raw.contractState === "ended" ? raw.contractEndedOn : null, cut].filter((d): d is string => !!d).sort()[0];
+  return end < month + "-01" ? null : end;
 }
 /** 쓸 수 있는 월간 값과 그 값이 덮은 날 수. 계약 종료일 뒤까지 들어간 값은 쓰지 않음 */
 export function monthRow(raw: RawCreator, month: string): { m: RawMonth; days: number } | null {
@@ -118,9 +130,9 @@ export function monthRow(raw: RawCreator, month: string): { m: RawMonth; days: n
 /** views_days: 조회수에 들어간 날 수. reach_days: 도달·반응한 계정 수가 덮은 날 수 */
 export type MonthFigures = Record<"views" | "views_days" | "reach" | "reach_days" | "accounts_engaged" | "follows" | "unfollows", number | null>;
 /** 조회수: 그 달 모든 날의 일별 값이 있으면 합계(31일인 달도 31일치), 하루라도 없으면 월간 값.
- *  팔로우·언팔로우: 일별 합계, 하루라도 없으면 비움. 도달·반응한 계정 수: 같은 사람을 한 번만 센 값이라 더할 수 없음 → 월간 값 그대로 */
-export function monthFigures(raw: RawCreator, month: string): MonthFigures {
-  const first = month + "-01", last = lastDayOf(raw, month), row = monthRow(raw, month), m = row?.m;
+ *  팔로우·언팔로우: 일별 합계, 하루라도 없으면 비움. 도달·반응한 계정 수: 같은 사람을 한 번만 센 값이라 더할 수 없음 → 월간 값 그대로. cut: 진행 중인 달은 이날까지만 */
+export function monthFigures(raw: RawCreator, month: string, cut?: string): MonthFigures {
+  const first = month + "-01", last = lastDayOf(raw, month, cut), row = monthRow(raw, month), m = row?.m;
   const daily = last ? raw.daily.filter((d) => d.date >= first && d.date <= last) : [], days = last ? +last.slice(8, 10) : 0;
   const whole = daily.length === days && !zeroRuns(raw.daily).some(([a, b]) => a <= last! && b >= first); // 「확인 필요」 구간이 걸친 달은 더하지 않음
   const sum = (k: "views" | "follows" | "unfollows") => (last && whole && daily.every((d) => d[k] != null) ? daily.reduce((s, d) => s + d[k]!, 0) : null);
@@ -153,18 +165,19 @@ const postView = (p: RawPost, staff: boolean): PostView => {
   return { id: p.id, pr: isPr(p), ...noCard(p, staff), brand: p.brand, title: p.title, permalink: p.permalink, thumb: p.thumb, day: p.day!, elapsed: p.m.captured_at ? Math.max(0, elapsedDays(p.day!, p.m.captured_at)) : null,
     views: p.m.views ?? null, reach: p.m.reach ?? null, likes: p.m.likes ?? null, comments: p.m.comments ?? null, saveRate: s.saveRate, shareRate: s.shareRate, engRate: s.engRate, watch: p.m.avg_watch_time ?? null, skipRate: p.m.skip_rate ?? null };
 };
-/** followers: 실제 기록만. est: 추정 (실제 기록이 없는 날에만, 「전체 기간」에서만). check: 모든 값이 0인 날이 7일 이상 이어져 확인이 필요한 날 */
+/** followers: 실제 기록만. est: 추정 (실제 기록이 없는 날에만). check: 모든 값이 0인 날이 7일 이상 이어져 확인이 필요한 날 */
 export type DayView = { date: string; followers: number | null; est: number | null; check?: true; change: number | null; follows: number | null; unfollows: number | null; posts: { title: string; pr: boolean; noCard?: true }[] };
 
 // 자동 요약: 문장은 화면에서 언어에 맞게 만듦
 export type SummaryItem = { k: "nodata" }
-  | { k: "followers"; change: number; pct: number; prev: number | null }
+  | { k: "followers"; change: number; pct: number; prev: number | null; est?: true; prevEst?: true } // est·prevEst: 추정으로 계산한 값
   | { k: "reach"; median: number; prev: number | null; posts: number }
   | { k: "best"; title: string; saveRate: number; avg: number }
   | { k: "prown"; pr: number; own: number };
 function summarize(now: PeriodStats, prev: PeriodStats, pr: PostStats, own: PostStats, posts: PostView[]): SummaryItem[] {
   const out: SummaryItem[] = [];
-  if (now.change != null && now.changePct != null) out.push({ k: "followers", change: now.change, pct: now.changePct, prev: prev.change });
+  const f = now.change != null ? now : now.est, p = prev.change ?? prev.est?.change ?? null;
+  if (f?.change != null && f.changePct != null) out.push({ k: "followers", change: f.change, pct: f.changePct, prev: p, ...(now.change == null ? { est: true as const } : {}), ...(prev.change == null && p != null ? { prevEst: true as const } : {}) });
   if (now.reachMedian != null) out.push({ k: "reach", median: now.reachMedian, prev: prev.reachMedian, posts: now.posts });
   const best = posts.filter((p) => p.saveRate != null).sort((a, b) => b.saveRate! - a.saveRate!);
   if (best.length > 1) out.push({ k: "best", title: best[0].title, saveRate: best[0].saveRate!, avg: now.saveRate! });
@@ -172,8 +185,8 @@ function summarize(now: PeriodStats, prev: PeriodStats, pr: PostStats, own: Post
   return out.length ? out : [{ k: "nodata" }];
 }
 
-type Head = Pick<RawCreator, "id" | "code" | "name" | "handle" | "dormant" | "contractState" | "contractEndedOn" | "connected">;
-const head = (r: RawCreator): Head => ({ id: r.id, code: r.code, name: r.name, handle: r.handle, dormant: r.dormant, contractState: r.contractState, contractEndedOn: r.contractEndedOn, connected: r.connected });
+export type Head = Pick<RawCreator, "id" | "code" | "name" | "handle" | "dormant" | "contractState" | "contractEndedOn" | "connected">;
+export const head = (r: RawCreator): Head => ({ id: r.id, code: r.code, name: r.name, handle: r.handle, dormant: r.dormant, contractState: r.contractState, contractEndedOn: r.contractEndedOn, connected: r.connected });
 export type CreatorInsight = Head & {
   period: Period; basis: string | null; now: PeriodStats; prev: PeriodStats; days: DayView[];
   month: MonthView | null; monthPrev: MonthView | null; monthKey: string;
@@ -186,13 +199,12 @@ export type CreatorInsight = Head & {
 export function buildCreator(raw: RawCreator, key: PeriodKey, today: string, staff = false): CreatorInsight {
   const period = periodRange(key, today), posts = prepared(raw, key), show = visible(raw, key), whole = key === "all";
   const cur = within(posts, period.start, period.end), old = within(posts, period.prevStart, period.prevEnd);
-  const now = { ...postStats(cur), ...followerChange(raw, period.start, period.end, whole) };
-  const prev = { ...postStats(old), ...followerChange(raw, period.prevStart, period.prevEnd) };
+  const { hide, by: est } = estimated(raw, whole ? period.start : addDays(period.prevStart, -1));
+  const now = { ...postStats(cur), ...followerChange(raw, period.start, period.end, est, whole) };
+  const prev = { ...postStats(old), ...followerChange(raw, period.prevStart, period.prevEnd, est, whole) };
   const fol = new Map(followerPoints(raw.followers).map((p) => [p.date, p.followers]));
   const daily = new Map(raw.daily.map((d) => [d.date, d])), runs = zeroRuns(raw.daily);
-  const estHide = whole ? accuracy(raw.followers, raw.daily).hide : null;
-  const est = new Map((whole && !estHide ? estimateFollowers(raw.followers, raw.daily, period.start) : []).map((p) => [p.date, p.followers]));
-  const firstEst = [...est].find(([d]) => !now.followersFrom || d < now.followersFrom); // 첫 실제 기록보다 앞까지 거슬러 갔을 때만
+  const firstEst = whole ? [...est].find(([d]) => !now.followersFrom || d < now.followersFrom) : undefined; // 첫 실제 기록보다 앞까지 거슬러 갔을 때만
   const days = Array.from({ length: period.days }, (_, i): DayView => {
     const date = addDays(period.start, i), a = fol.get(date), b = fol.get(addDays(date, -1)), check = show && inRuns(runs, date), d = show && !check ? daily.get(date) : undefined;
     return { date, followers: a ?? null, est: a == null ? est.get(date) ?? null : null, ...(check ? { check } : {}), change: a != null && b != null ? a - b : null, follows: d?.follows ?? null, unfollows: d?.unfollows ?? null,
@@ -210,7 +222,7 @@ export function buildCreator(raw: RawCreator, key: PeriodKey, today: string, sta
     posts: views, pr, own,
     brands: [...groups.values()].map(({ list, ...g }) => ({ ...g, ...postStats(list) })).sort((a, b) => b.posts - a.posts || a.brand.localeCompare(b.brand)),
     audience: show ? raw.audience : null, engaged: show ? raw.engaged : null, summary: summarize(now, prev, pr, own, views),
-    stories: show ? raw.stories ?? [] : [], stored: show && !raw.connected, estHide,
+    stories: show ? raw.stories ?? [] : [], stored: show && !raw.connected, estHide: whole ? hide : null,
     est: firstEst ? { from: firstEst[0], followers: firstEst[1], change: now.followers == null ? null : now.followers - firstEst[1], changePct: now.followers == null ? null : r2(((now.followers - firstEst[1]) / firstEst[1]) * 100) } : null,
     ...(raw.contractStart ? { contractStart: raw.contractStart } : {}),
   };
@@ -222,7 +234,7 @@ export const accuracyRow = (raw: RawCreator): AccuracyRow => ({ id: raw.id, code
 
 export type CompareRow = Head & PeriodStats & { stored: boolean; nonFollowerPct: number | null; female: number | null; basis: string | null };
 export function compareRow(raw: RawCreator, key: PeriodKey, today: string): CompareRow {
-  const p = periodRange(key, today), f = followerChange(raw, p.start, p.end, key === "all"), show = visible(raw, key);
+  const p = periodRange(key, today), f = followerChange(raw, p.start, p.end, estimated(raw, addDays(p.start, -1)).by, key === "all"), show = visible(raw, key);
   return { ...head(raw), stored: show && !raw.connected, ...postStats(within(prepared(raw, key), p.start, p.end)), ...f,
     nonFollowerPct: monthView(raw, prevMonthOf(today.slice(0, 7)), show)?.nonFollowerPct ?? null, female: show ? raw.audience?.female ?? null : null, basis: basisDay(raw, f.followersAt) };
 }

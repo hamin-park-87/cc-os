@@ -3,7 +3,7 @@
 import { addDays, diffDays, followerPoints, pointAt, zeroRuns } from "@/lib/ig/rules";
 import { TX } from "@/lib/i18n";
 import { dedupePosts, isPr, postStats, type RawCreator, type RawPost } from "./calc";
-import type { Closing } from "./closing";
+import type { Closing } from "./closingRow";
 import { accuracy, estimateFollowers } from "./estimate";
 
 export type Cell = string | number | null;
