@@ -2,7 +2,7 @@
 // 크리에이터 인사이트 (운영진 + 인사이트 열람자, 요청서 ⑦-3·⑧). 숫자는 서버(/api/insights)가 계산해서 보냄 — 여기서는 보여 주기만 함.
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import type { Content, Creator } from "@/lib/types";
-import { buildCreator, compareRow, periodRange, type CompareRow, type Period, type CreatorInsight, type MonthView, type PeriodKey, type PostStats, type PostView, type SummaryItem } from "@/lib/insights/calc";
+import { accuracyRow, buildCreator, compareRow, type AccuracyRow, periodRange, type CompareRow, type Period, type CreatorInsight, type MonthView, type PeriodKey, type PostStats, type PostView, type SummaryItem } from "@/lib/insights/calc";
 import { fmt, localDT, withCode } from "@/lib/format";
 import { isHiddenCreator } from "@/lib/creatorState";
 import { useViewerContents } from "@/lib/insightViewer/client";
@@ -12,9 +12,10 @@ import { GenderSplit, GeoList } from "./Audience";
 import { Bars, TrendLine } from "./charts";
 import { ContentArchive } from "./ContentArchive";
 import { CreatorStateBadge } from "./CreatorStateBadge";
+import { ExportButton } from "./InsightExport";
 import { HiddenToggle, hiddenSuffix } from "./HiddenToggle";
 
-const PERIOD: [PeriodKey, string][] = [["7d", "최근 7일"], ["30d", "최근 30일"], ["this_month", "이번 달"], ["last_month", "지난달"]];
+const PERIOD: [PeriodKey, string][] = [["7d", "최근 7일"], ["30d", "최근 30일"], ["this_month", "이번 달"], ["last_month", "지난달"], ["all", "전체 기간(6월~)"]];
 const md = (d?: string | null) => (d ? `${+d.slice(5, 7)}/${+d.slice(8, 10)}` : "—");
 const span = (a: string, b: string) => `${md(a)}~${md(b)}`;
 const sign = (n: number) => `${n > 0 ? "+" : ""}${fmt(n)}`;
@@ -24,15 +25,19 @@ const pc = (n: number | null | undefined) => (n == null ? null : `${n}%`);
 const sec = (n: number | null | undefined) => (n == null ? null : `${n}${T("초")}`);
 const SKIP_HELP = "첫 3초 안에 넘긴 비율. 낮을수록 좋음";
 
-type Reply = { data?: CreatorInsight; rows?: CompareRow[]; period?: Period };
+const Est = () => <span className="ins-est" title={T("실제 기록이 아니라 팔로우·언팔로우 수로 거꾸로 계산한 값")}>{T("추정")}</span>;
+const HIDE: Record<string, string> = { few: "실제 기록과 비교할 날이 부족해 추정을 보여 주지 않아요.", error: "추정이 실제 기록과 2% 넘게 달라 보여 주지 않아요.", swapped: "팔로우·언팔로우 값이 뒤바뀐 것으로 보여 추정을 보여 주지 않아요." };
+
+type Reply = { accuracy?: AccuracyRow[]; data?: CreatorInsight; rows?: CompareRow[]; period?: Period };
 /** 서버에서 계산 결과를 받음. Supabase 키가 없으면(연습 모드) 예시 데이터로 같은 계산을 함 */
-function useInsight(q: { view: "creator" | "compare"; period: PeriodKey; id?: string }, creators: Creator[]) {
+function useInsight(q: { view: "creator" | "compare" | "accuracy"; period: PeriodKey; id?: string }, creators: Creator[]) {
   const [st, setSt] = useState<{ key: string; r?: Reply; err?: string }>({ key: "" });
   const key = `${q.view}|${q.period}|${q.id ?? ""}`;
   const load = useCallback(async (): Promise<Reply> => {
     if (!supabaseConfigured()) {
       const { sampleRaw } = await import("@/lib/insights/sample");
       const today = new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10), raws = sampleRaw(creators, today);
+      if (q.view === "accuracy") return { accuracy: raws.map(accuracyRow) };
       if (q.view === "compare") return { period: periodRange(q.period, today), rows: raws.map((r) => compareRow(r, q.period, today)) };
       const raw = raws.find((r) => r.id === q.id);
       return raw ? { data: buildCreator(raw, q.period, today) } : {};
@@ -82,6 +87,7 @@ export function Insights({ creators, contents = [], onNav, viewer = false }: { c
       <span className="ins-seg">{PERIOD.map(([k, l]) => <button key={k} type="button" className={period === k ? "on" : ""} aria-pressed={period === k} onClick={() => setPeriod(k)}>{T(l)}</button>)}</span>
       <HiddenToggle n={all.filter((x) => isHiddenCreator(x)).length} on={showHidden} onChange={setShowHidden} />
       {tab === "cc" && c && isHiddenCreator(c) && <CreatorStateBadge c={c} small />}
+      {!viewer && <ExportButton creators={all} current={id} />}
     </div>
     {tab === "all" ? <Compare creators={all} ids={new Set(list.map((x) => x.id))} period={period} onPick={(x) => { setId(x); setTab("cc"); window.scrollTo({ top: 0 }); }} />
       : !c ? <div className="note">{T("크리에이터가 없어요.")}</div>
@@ -97,28 +103,31 @@ export function Insights({ creators, contents = [], onNav, viewer = false }: { c
 // ── CC별 ──
 function Detail({ creators, c, period }: { creators: Creator[]; c: Creator; period: PeriodKey }) {
   const { r, err } = useInsight({ view: "creator", period, id: c.id }, creators);
-  const d = r?.data;
+  const d = r?.data?.stored ? { ...r.data, connected: true } : r?.data; // 연결이 끊겨도 받아 둔 기록은 그대로 보여 줌
   if (err) return <div className="note">{T("불러오지 못했어요")}: {err}</div>;
   if (!d) return <div className="note">{T("불러오는 중…")}</div>;
   const { now, prev, period: p, connected: on } = d;
+  const whole = p.key === "all", before = (v: React.ReactNode) => (whole ? null : <div className="ins-sub">{T("이전 기간")} {v}</div>);
   const cur = span(p.start, p.end), old = span(p.prevStart, p.prevEnd);
   const tiles: [string, string | null, string | null, string?][] = [
     ["투고 수", `${now.posts}${T("건")}`, `${prev.posts}${T("건")}`], ["도달 중앙값", num(now.reachMedian), num(prev.reachMedian)],
     ["저장률", pc(now.saveRate), pc(prev.saveRate), "저장 ÷ 도달"], ["평균 시청 시간", sec(now.watch), sec(prev.watch), "조회수로 가중 평균"],
   ];
   return (<>
-    <div className="ins-basis">{T("기간")} <b className="num">{cur}</b> · {T("비교")} <span className="num">{old}</span> · {T("데이터 기준일")} <span className="num">{md(d.basis)}</span></div>
+    <div className="ins-basis">{T("기간")} <b className="num">{cur}</b> · {!whole && <>{T("비교")} <span className="num">{old}</span> · </>} {T("데이터 기준일")} <span className="num">{md(d.basis)}</span></div>
     {!on && <div style={{ marginBottom: 12 }}><NeedConnect /></div>}
+    {d.stored && <div className="note" style={{ marginBottom: 12 }}>{T("인스타 연결이 끊겨 있어요. 연결돼 있던 동안 받아 둔 기록을 보여 줍니다.")}</div>}
     <div className="grid-kpi ins-kpi">
       <div className="kpi"><div className="lab">{T("팔로워")} <span className="num">({md(now.followersAt)})</span></div><div className="val"><Val v={num(now.followers)} /></div>
-        <div className="ins-sub">{now.change == null ? T("기록 부족") : <b className={cls(now.change)}>{sign(now.change)}{T("명")} ({now.changePct! > 0 ? "+" : ""}{now.changePct}%)</b>}</div>
-        <div className="ins-sub">{T("이전 기간")} {prev.change == null ? T("기록 부족") : `${sign(prev.change)}${T("명")}`}</div></div>
-      {tiles.map(([l, v, pv, help]) => <div key={l} className="kpi" title={help && T(help)}><div className="lab">{T(l)}</div><div className="val"><Val v={v} on={on} /></div><div className="ins-sub">{T("이전 기간")} {pv ?? "—"}</div></div>)}
+        <div className="ins-sub">{now.change == null ? T("기록 부족") : <b className={cls(now.change)}>{sign(now.change)}{T("명")} ({now.changePct! > 0 ? "+" : ""}{now.changePct}%)</b>}{whole && now.change != null && <span className="num"> · {md(now.followersFrom)}~</span>}</div>
+        {d.est?.change != null && <div className="ins-sub"><Est /> {sign(d.est.change)}{T("명")} ({d.est.changePct! > 0 ? "+" : ""}{d.est.changePct}%)<span className="num"> · {md(d.est.from)}~</span></div>}
+        {before(prev.change == null ? T("기록 부족") : `${sign(prev.change)}${T("명")}`)}</div>
+      {tiles.map(([l, v, pv, help]) => <div key={l} className="kpi" title={help && T(help)}><div className="lab">{T(l)}</div><div className="val"><Val v={v} on={on} /></div>{before(pv ?? "—")}</div>)}
     </div>
-    <div className="ins-foot">{T("이전 기간 게시물은 더 오래 쌓인 값이라, 최근 기간이 낮게 보일 수 있어요.")}</div>
+    <div className="ins-foot">{whole ? T("도달 등 게시물 지표는 투고일이 아니라 마지막으로 잰 날까지 쌓인 값이에요.") : T("이전 기간 게시물은 더 오래 쌓인 값이라, 최근 기간이 낮게 보일 수 있어요.")}</div>
     <div className="two">
       <FollowerCard d={d} />
-      <div className="card pad"><SummaryCards items={d.summary} hint={cur} /></div>
+      <div className="card pad"><SummaryCards items={d.summary} hint={cur} whole={whole} /></div>
     </div>
     <MonthCard d={d} />
     <Ranking d={d} hint={cur} />
@@ -130,6 +139,7 @@ function Detail({ creators, c, period }: { creators: Creator[]; c: Creator; peri
 
 function FollowerCard({ d }: { d: CreatorInsight }) {
   const pts = d.days.flatMap((x) => (x.followers == null ? [] : [{ date: x.date, value: x.followers }]));
+  const est = d.days.flatMap((x) => (x.est == null ? [] : [{ date: x.date, value: x.est }])), whole = d.period.key === "all", long = d.days.length > 60;
   const [hi, setHi] = useState<number | null>(null);
   const max = Math.max(1, ...d.days.map((x) => Math.abs(x.change ?? 0)));
   const up = Math.max(0, ...d.days.map((x) => x.change ?? 0)), down = Math.max(0, ...d.days.map((x) => -(x.change ?? 0)));
@@ -138,11 +148,13 @@ function FollowerCard({ d }: { d: CreatorInsight }) {
   const anyFollow = d.days.some((x) => x.follows != null || x.unfollows != null);
   return (<div className="card pad">
     <div className="sec-h" style={{ margin: "0 0 10px" }}><h2>{T("팔로워")}</h2><span className="hint">{span(d.period.start, d.period.end)}</span></div>
-    {pts.length ? <TrendLine points={pts} from={d.period.start} to={d.period.end} h={130} /> : <div className="note">{T("기록 부족")}</div>}
+    {pts.length ? <TrendLine points={pts} est={est} estLabel={T("추정")} gap={est.length ? 1 : undefined} mark={d.contractStart && whole ? { date: d.contractStart, label: T("계약 시작") } : undefined} from={d.period.start} to={d.period.end} h={130} /> : <div className="note">{T("기록 부족")}</div>}
+    {est.length > 0 && <div className="ins-foot" style={{ marginBottom: 0 }}>{T("실선은 실제 기록, 점선은 추정이에요.")} <Est /> {T("실제 기록이 아니라 팔로우·언팔로우 수로 거꾸로 계산한 값")}</div>}
+    {whole && d.estHide && <div className="note" style={{ marginTop: 10 }}>{T(HIDE[d.estHide])}</div>}
     <div className="ins-h3">{T("날짜별 증감")}</div>
-    <div className="ins-bars" onPointerLeave={() => setHi(null)}>
+    <div className={`ins-bars ${long ? "long" : ""}`} onPointerLeave={() => setHi(null)}>
       {cur && <span className="chart-tip ins-tip" style={{ left: `${Math.min(80, Math.max(20, ((hi! + 0.5) / d.days.length) * 100))}%` }}>
-        {md(cur.date)} <b className="num">{cur.change == null ? T("기록 없음") : `${sign(cur.change)}${T("명")}`}</b>
+        {md(cur.date)} <b className="num">{cur.change == null ? T(cur.check ? "확인 필요" : "기록 없음") : `${sign(cur.change)}${T("명")}`}</b>
         {cur.follows != null && <> · {T("팔로우")} <b className="num">{fmt(cur.follows)}</b></>}{cur.unfollows != null && <> · {T("언팔로우")} <b className="num">{fmt(cur.unfollows)}</b></>}
         {cur.posts.map((p, i) => <span key={i} className="ins-tip-post">{p.pr ? "PR" : T("일반")} · {p.title.slice(0, 24)}</span>)}</span>}
       {d.days.map((x, i) => (<div key={x.date} className={`ins-col ${hi === i ? "on" : ""}`} onPointerEnter={() => setHi(i)} onPointerDown={() => setHi(i)}>
@@ -151,30 +163,31 @@ function FollowerCard({ d }: { d: CreatorInsight }) {
           {x.change ? <i className={`ins-bar ${x.change > 0 ? "up" : "down"}`} style={{ height: Math.max(2, Math.abs(x.change) * unit), top: x.change > 0 ? zero - Math.max(2, x.change * unit) : zero }} /> : null}
         </div>
         <div className="ins-marks">{x.posts.slice(0, 3).map((p, j) => <i key={j} className={p.pr ? "pr" : ""} />)}</div>
-        <div className="ins-day num">{d.days.length <= 10 || i % 7 === 0 ? md(x.date) : ""}</div>
+        <div className="ins-day num">{long ? (x.date.endsWith("-01") ? md(x.date) : "") : d.days.length <= 10 || i % 7 === 0 ? md(x.date) : ""}</div>
       </div>))}
     </div>
     <div className="ins-legend"><span><i className="pr" /> {T("PR 게시일")}</span><span><i /> {T("일반 게시일")}</span><span>{T("최대")} ±{fmt(max)}{T("명")}</span></div>
     {d.connected && !anyFollow && <div className="note">{T("팔로우·언팔로우는 아직 받은 날이 없어요.")}</div>}
     <details className="ins-more"><summary>{T("날짜별 표로 보기")}</summary><div className="ins-scroll"><table><thead><tr><th>{T("날짜")}</th><th>{T("팔로워")}</th><th>{T("증감")}</th><th>{T("팔로우")}</th><th>{T("언팔로우")}</th><th>{T("투고 수")}</th></tr></thead>
-      <tbody>{[...d.days].reverse().map((x) => <tr key={x.date}><td className="num">{md(x.date)}</td><td className="num"><Val v={num(x.followers)} /></td><td className={`num ${cls(x.change)}`}><Val v={x.change == null ? null : sign(x.change)} /></td><td className="num"><Val v={num(x.follows)} /></td><td className="num"><Val v={num(x.unfollows)} /></td><td className="num">{x.posts.length || ""}</td></tr>)}</tbody></table></div></details>
+      <tbody>{[...d.days].reverse().map((x) => <tr key={x.date}><td className="num">{md(x.date)}</td><td className="num">{x.est != null ? <>{fmt(x.est)} <Est /></> : <Val v={num(x.followers)} />}</td><td className={`num ${cls(x.change)}`}><Val v={x.change == null ? null : sign(x.change)} /></td>{x.check ? <td colSpan={2} className="ins-none" title={T("모든 값이 0인 날이 7일 이상 이어져 계산에서 뺐어요.")}>{T("확인 필요")}</td> : <><td className="num"><Val v={num(x.follows)} /></td><td className="num"><Val v={num(x.unfollows)} /></td></>}<td className="num">{x.posts.length || ""}</td></tr>)}</tbody></table></div></details>
   </div>);
 }
 
 // 자동 요약: 서버가 고른 항목을 문장으로
-function sentence(s: SummaryItem): [string, string] {
+function sentence(s: SummaryItem, whole = false): [string, string] {
+  const before = (v: string) => (whole ? "" : ` · ${T("이전 기간")} ${v}`); // 전체 기간은 비교할 이전 기간이 없음
   const ja = getLang() === "ja";
   switch (s.k) {
     case "nodata": return [T("데이터 없음"), T("이 기간에 요약할 수 있는 기록이 아직 부족해요.")];
-    case "followers": return [T(s.change > 0 ? "팔로워 증가" : s.change < 0 ? "팔로워 감소" : "팔로워 변화 없음"), `${sign(s.change)}${T("명")} (${s.pct > 0 ? "+" : ""}${s.pct}%) · ${T("이전 기간")} ${s.prev == null ? T("기록 부족") : sign(s.prev) + T("명")}`];
-    case "reach": return [T("도달 중앙값"), `${fmt(s.median)} (${s.posts}${T("건")}) · ${T("이전 기간")} ${s.prev == null ? "—" : fmt(s.prev)}`];
+    case "followers": return [T(s.change > 0 ? "팔로워 증가" : s.change < 0 ? "팔로워 감소" : "팔로워 변화 없음"), `${sign(s.change)}${T("명")} (${s.pct > 0 ? "+" : ""}${s.pct}%)${before(s.prev == null ? T("기록 부족") : sign(s.prev) + T("명"))}`];
+    case "reach": return [T("도달 중앙값"), `${fmt(s.median)} (${s.posts}${T("건")})${before(s.prev == null ? "—" : fmt(s.prev))}`];
     case "best": return [T("저장률이 가장 높은 게시물"), ja ? `「${s.title}」 ${s.saveRate}%（期間全体 ${s.avg}%）` : `「${s.title}」 ${s.saveRate}% (기간 전체 ${s.avg}%)`];
     case "prown": return [T("PR과 일반 투고의 도달 중앙값"), `PR ${fmt(s.pr)} · ${T("일반")} ${fmt(s.own)}`];
   }
 }
-function SummaryCards({ items, hint }: { items: SummaryItem[]; hint: string }) {
+function SummaryCards({ items, hint, whole }: { items: SummaryItem[]; hint: string; whole?: boolean }) {
   return (<><div className="sec-h" style={{ margin: "0 0 12px" }}><h2>{T("자동 요약")}</h2><span className="hint">{hint}</span></div>
-    {items.map((s) => { const [t, b] = sentence(s); return <div key={s.k} className="ai-card"><span className="ic">★</span><div style={{ minWidth: 0 }}><div className="t">{t}</div><div className="s" style={{ overflowWrap: "anywhere" }}>{b}</div></div></div>; })}</>);
+    {items.map((s) => { const [t, b] = sentence(s, whole); return <div key={s.k} className="ai-card"><span className="ic">★</span><div style={{ minWidth: 0 }}><div className="t">{t}</div><div className="s" style={{ overflowWrap: "anywhere" }}>{b}</div></div></div>; })}</>);
 }
 /** 크리에이터 상세 창의 「자동 요약」 (최근 30일) */
 export function AutoSummary({ creator }: { creator: Creator }) {
@@ -251,13 +264,14 @@ function StoryCard({ d }: { d: CreatorInsight }) {
 type SortKey = "name" | "followers" | "change" | "posts" | "reachMedian" | "saveRate" | "shareRate" | "watch" | "skipRate" | "nonFollowerPct" | "female" | "basis";
 const COLS: [SortKey, string, string?][] = [["name", "CC"], ["followers", "팔로워"], ["change", "기간 증감"], ["posts", "투고 수"], ["reachMedian", "도달 중앙값"], ["saveRate", "저장률", "저장 ÷ 도달"], ["shareRate", "공유율", "공유 ÷ 도달"], ["watch", "평균 시청 시간", "조회수로 가중 평균"], ["skipRate", "스킵률", SKIP_HELP], ["nonFollowerPct", "비팔로워 비중 (지난달)"], ["female", "여성 비율", "성별이 확인된 팔로워 기준"], ["basis", "데이터 기준일"]];
 function Compare({ creators, ids, period, onPick }: { creators: Creator[]; ids: Set<string>; period: PeriodKey; onPick: (id: string) => void }) {
+  const viewer = useContext(ViewerMode);
   const { r, err } = useInsight({ view: "compare", period }, creators);
   const [sort, setSort] = useState<{ k: SortKey; asc: boolean }>({ k: "name", asc: true });
   if (err) return <div className="note">{T("불러오지 못했어요")}: {err}</div>;
   if (!r?.rows) return <div className="note">{T("불러오는 중…")}</div>;
   const order = new Map(creators.map((c, i) => [c.id, i]));
   const val = (x: CompareRow) => (sort.k === "name" ? order.get(x.id) ?? 0 : x[sort.k]);
-  const rows = r.rows.filter((x) => ids.has(x.id)).sort((a, b) => {
+  const rows = r.rows.filter((x) => ids.has(x.id)).map((x) => (x.stored ? { ...x, connected: true } : x)).sort((a, b) => {
     const x = val(a), y = val(b);
     if (x == null || y == null) return (x == null ? 1 : 0) - (y == null ? 1 : 0); // 값 없는 CC는 항상 아래
     return (sort.asc ? 1 : -1) * (x < y ? -1 : x > y ? 1 : 0);
@@ -268,7 +282,7 @@ function Compare({ creators, ids, period, onPick }: { creators: Creator[]; ids: 
     switch (k) {
       case "name": return <><b>{withCode(x.name)}</b>{hiddenSuffix(creators.find((c) => c.id === x.id))}</>;
       case "followers": return <Val v={num(x.followers)} />;
-      case "change": return x.change == null ? <span className="ins-none">{T("기록 부족")}</span> : <span className={cls(x.change)}>{sign(x.change)} <small>({x.changePct! > 0 ? "+" : ""}{x.changePct}%)</small></span>;
+      case "change": return x.change == null ? <span className="ins-none">{T("기록 부족")}</span> : <span className={cls(x.change)}>{sign(x.change)} <small>({x.changePct! > 0 ? "+" : ""}{x.changePct}%){period === "all" && <> · {md(x.followersFrom)}~</>}</small></span>;
       case "posts": return x.posts;
       case "reachMedian": return v(num(x.reachMedian));
       case "watch": return v(sec(x.watch));
@@ -283,5 +297,20 @@ function Compare({ creators, ids, period, onPick }: { creators: Creator[]; ids: 
       <tbody>{rows.map((x) => <tr key={x.id} tabIndex={0} className="ins-row" onClick={() => onPick(x.id)} onKeyDown={(e) => { if (e.key === "Enter") onPick(x.id); }}>{COLS.map(([k]) => <td key={k} className={k === "name" ? "" : "num r"}>{cell(x, k)}</td>)}</tr>)}</tbody></table></div>
     <div className="ins-cards">{rows.map((x) => <button key={x.id} type="button" className="ins-card" onClick={() => onPick(x.id)}><div className="h">{cell(x, "name")}</div><dl>{COLS.slice(1).map(([k, l]) => <div key={k}><dt>{T(l)}</dt><dd className="num">{cell(x, k)}</dd></div>)}</dl></button>)}</div>
     <div className="ins-foot">{T("스킵률")}: {T(SKIP_HELP)} · {T("여성 비율")}: {T("성별이 확인된 팔로워 기준")}</div>
+    {period === "all" && !viewer && <AccuracyCard creators={creators} ids={ids} />}
   </>);
+}
+
+/** 추정 팔로워가 얼마나 맞는지: 실제 기록이 있는 구간에서 같은 방식으로 계산해 비교 (운영진만) */
+function AccuracyCard({ creators, ids }: { creators: Creator[]; ids: Set<string> }) {
+  const { r, err } = useInsight({ view: "accuracy", period: "all" }, creators);
+  const order = new Map(creators.map((c, i) => [c.id, i]));
+  const rows = (r?.accuracy ?? []).filter((x) => ids.has(x.id)).sort((a, b) => (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0));
+  const verdict: Record<string, string> = { few: "비교할 기록 부족 → 추정 숨김", error: "오차 2% 초과 → 추정 숨김", swapped: "팔로우·언팔로우 뒤바뀜 의심 → 추정 숨김" };
+  return (<div className="card pad ins-sec"><div className="sec-h" style={{ margin: "0 0 6px" }}><h2>{T("팔로워 추정 정확도")}</h2><span className="hint">{T("실제 기록이 있는 기간에 같은 방식으로 계산해 비교")}</span></div>
+    {err ? <div className="note">{T("불러오지 못했어요")}: {err}</div> : !r ? <div className="note">{T("불러오는 중…")}</div> : <>
+      <div className="ins-foot" style={{ marginTop: 0 }}>{T("비교한 기간보다 더 과거로 갈수록 실제 오차는 이 표보다 커질 수 있어요.")}</div>
+      <div className="ins-scroll"><table className="ins-table"><thead><tr>{["CC", "비교 기간", "비교한 날", "이어지지 않은 날", "평균 오차", "최대 오차", "판정"].map((l, i) => <th key={l} className={i > 1 && i < 6 ? "r" : ""}>{T(l)}</th>)}</tr></thead>
+        <tbody>{rows.map((x) => <tr key={x.id}><td><b>{withCode(x.name)}</b></td><td className="num">{x.from ? span(x.from, x.to!) : "—"}</td><td className="num r">{x.compared}{T("일")}</td><td className="num r">{x.missing}{T("일")}</td><td className="num r"><Val v={pc(x.avgErr)} /></td><td className="num r"><Val v={x.maxErr == null ? null : `${x.maxErr}% (${sign(x.diff!)}${T("명")})`} /></td><td>{T(x.hide ? verdict[x.hide] : "추정 표시")}</td></tr>)}</tbody></table></div></>}
+  </div>);
 }

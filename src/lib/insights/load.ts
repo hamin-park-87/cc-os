@@ -20,19 +20,19 @@ export async function pages(make: (from: number, to: number) => Res): Promise<{ 
 const MONTH = "metrics_month, reach, reach_followers, reach_non_followers, views, accounts_engaged, profile_links_taps";
 const POST = "id, creator_id, kind, status, product, brand_id, permalink, thumbnail_url, published_at";
 
-/** 인사이트 계산에 필요한 원본을 서버에서 모음. creatorId를 주면 그 CC만 */
-export async function loadRaw(admin: SupabaseClient, period: Period, creatorId?: string): Promise<RawCreator[]> {
+/** 인사이트 계산에 필요한 원본을 서버에서 모음. creatorId를 주면 그 CC만. withContract: 계약 시작일 포함 (운영진 화면만) */
+export async function loadRaw(admin: SupabaseClient, period: Period, creatorId?: string, withContract = false): Promise<RawCreator[]> {
   const from = [addDays(period.prevStart, -5), addDays(prevMonth() + "-01", -31)].sort()[0]; // 월간 성과 행(전월 1일)까지
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const pick = (q: any, k = "creator_id") => (creatorId ? q.eq(k, creatorId) : q);
   const snaps = (cols: string) => pages((a, b) => pick(admin.from("creator_account_snapshots").select(cols)).gte("date", from).order("creator_id").order("date").range(a, b));
   const posts = (cols: string) => pages((a, b) => pick(admin.from("contents").select(cols)).eq("status", "uploaded").order("id").range(a, b));
   const [cr, ig, brands, fol, daily, cont] = await Promise.all([
-    pages((a, b) => pick(admin.from("creators").select("id, code, name, handle, status, dormant, contract_state, contract_ended_on"), "id").order("id").range(a, b)),
+    pages((a, b) => pick(admin.from("creators").select(`id, code, name, handle, status, dormant, contract_state, contract_ended_on${withContract ? ", contract_date" : ""}`), "id").order("id").range(a, b)),
     pages((a, b) => pick(admin.from("ig_accounts").select("creator_id, status")).order("creator_id").range(a, b)),
     pages((a, b) => admin.from("brands").select("id, name").order("id").range(a, b)),
     snaps(`creator_id, date, followers, ${MONTH}`).then((r) => (r.error ? snaps("creator_id, date, followers") : r)), // v3 SQL 전
-    pages((a, b) => pick(admin.from("creator_daily_metrics").select("creator_id, date, follows, unfollows")).gte("date", from).order("creator_id").order("date").range(a, b)), // v4 SQL 전이면 오류 → 빈 값
+    pages((a, b) => pick(admin.from("creator_daily_metrics").select("creator_id, date, follows, unfollows, reach, views, accounts_engaged, total_interactions")).gte("date", from).order("creator_id").order("date").range(a, b)), // v4 SQL 전이면 오류 → 빈 값
     posts(`${POST}, posted_at`).then((r) => (r.error ? posts(POST) : r)),
   ]);
   for (const r of [cr, ig, brands, fol, cont]) if (r.error) throw new Error(r.error);
@@ -63,7 +63,8 @@ export async function loadRaw(admin: SupabaseClient, period: Period, creatorId?:
       id, code: (c.code as string) ?? null, name: String(c.name), handle: (c.handle as string) ?? null, dormant: !!c.dormant, contractState: c.contract_state === "ended" ? "ended" : "active", contractEndedOn: (c.contract_ended_on as string) ?? null,
       connected: CONNECTED.includes(status.get(id) ?? ""),
       followers: (F.get(id) ?? []).map((r) => ({ date: String(r.date).slice(0, 10), followers: r.followers as number | null })),
-      daily: (D.get(id) ?? []).map((r) => ({ date: String(r.date).slice(0, 10), follows: r.follows as number | null, unfollows: r.unfollows as number | null })),
+      ...(withContract ? { contractStart: c.contract_date ? String(c.contract_date).slice(0, 10) : null } : {}),
+      daily: (D.get(id) ?? []).map((r) => ({ ...r, date: String(r.date).slice(0, 10) }) as RawCreator["daily"][number]),
       months: (F.get(id) ?? []).filter((r) => r.metrics_month).map((r) => ({ ...r, month: String(r.metrics_month) }) as unknown as RawMonth),
       posts: (P.get(id) ?? []).map((r): RawPost => ({ id: String(r.id), kind: String(r.kind), brand: r.brand_id ? brand.get(r.brand_id) ?? null : null, title: String(r.product || "—"), permalink: (r.permalink as string) || null, thumb: (r.thumbnail_url as string) || null, day: postedDay(r), m: metrics.get(String(r.id)) ?? {} })),
       audience, engaged, stories: (st?.data ?? []).map((s) => ({ id: s.story_id, postedAt: s.posted_at, insufficient: s.insufficient, views: s.views, reach: s.reach, shares: s.shares, profile_visits: s.profile_visits, follows: s.follows, tap_forward: s.tap_forward, tap_back: s.tap_back, tap_exit: s.tap_exit, swipe_forward: s.swipe_forward }) as StoryView),

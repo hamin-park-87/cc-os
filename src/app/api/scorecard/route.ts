@@ -3,7 +3,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { requireActiveAdmin } from "@/lib/auth/requireAdminApi";
 import { computeScorecard, scorecardViews, REVIEW_KEYS, type ScInput, type ScReview } from "@/lib/scorecard";
 import { isContractViewerById } from "@/lib/contractRegistry/server";
-import { postedDay } from "@/lib/ig/rules";
+import { ARCHIVE_SOURCE, postedDay } from "@/lib/ig/rules";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -34,8 +34,23 @@ async function creatorsWithState(admin: SupabaseClient) {
 // 실제 투고 시각 칸(ig_insights_v4.sql)이 아직 없으면 저장된 투고일만으로
 async function contentRows(admin: SupabaseClient) {
   const base = "id, creator_id, kind, status, year_month, published_at, planned_date, brand_id, client, product, permalink, thumbnail_url, deal_id";
+  // 과거분 채우기로 새로 찾은 투고(from_archive)는 평가에 넣지 않음 (insights_archive.sql 실행 전이면 그런 투고가 없음)
+  const a = await all(admin, "contents", base + ", posted_at, from_archive");
+  if (a.ok) return { rows: a.rows.filter((c) => !c.from_archive), ok: true };
   const r = await all(admin, "contents", base + ", posted_at");
   return r.ok ? r : all(admin, "contents", base);
+}
+// 과거분 지표(지금 조회한 누적값)는 평가에 넣지 않음 → 과거분을 채워도 평가 숫자가 바뀌지 않음
+async function snapRows(admin: SupabaseClient) {
+  const base = "content_id, captured_at, views, milestone";
+  const r = await all(admin, "content_metric_snapshots", base + ", source");
+  return r.ok ? { rows: r.rows.filter((s) => s.source !== ARCHIVE_SOURCE), ok: true } : all(admin, "content_metric_snapshots", base);
+}
+// 소급해서 받은 월간 성과의 도달은 비우고, 같은 행의 팔로워(그날의 실제 기록)는 그대로 씀
+async function accountRows(admin: SupabaseClient) {
+  const base = "creator_id, date, followers, reach_followers, reach_non_followers";
+  const r = await all(admin, "creator_account_snapshots", base + ", metrics_source");
+  return r.ok ? { rows: r.rows.map((x) => (x.metrics_source === ARCHIVE_SOURCE ? { ...x, reach_followers: null, reach_non_followers: null } : x)), ok: true } : all(admin, "creator_account_snapshots", base);
 }
 
 export async function GET(req: NextRequest) {
@@ -49,9 +64,9 @@ export async function GET(req: NextRequest) {
     creatorsWithState(admin),
     contentRows(admin),
     all(admin, "deals", "id, creator_id, title, brand, client, fee, share_company, dropped_at, upload_date, content_id"),
-    all(admin, "content_metric_snapshots", "content_id, captured_at, views, milestone"),
+    snapRows(admin),
     all(admin, "creator_follower_snapshots", "creator_id, date, followers, captured_at"),
-    all(admin, "creator_account_snapshots", "creator_id, date, followers, reach_followers, reach_non_followers"),
+    accountRows(admin),
     all(admin, "brands", "id, name, monthly_amount"),
     all(admin, "assignments", "brand_id, creator_id, year_month, quota"),
     all(admin, "creator_quota_periods", "creator_id, from_month, quota, note"),

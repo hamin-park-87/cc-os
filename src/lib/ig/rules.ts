@@ -16,6 +16,39 @@ export function isoTime(ts?: string | null): string | null {
 export const addDays = (day: string, n: number) => new Date(Date.parse(day + "T00:00:00Z") + n * DAY).toISOString().slice(0, 10);
 export const diffDays = (from: string, to: string) => Math.round((Date.parse(to + "T00:00:00Z") - Date.parse(from + "T00:00:00Z")) / DAY);
 
+// ── 과거분 채우기 (요청서 ⑨) ──
+/** 과거 데이터를 모으기 시작하는 날. 계약일이 더 빠르면 계약일부터 */
+export const ARCHIVE_SINCE = "2026-06-01";
+/** 이 표시가 있는 지표·월간 성과는 평가 계산에서 뺌 */
+export const ARCHIVE_SOURCE = "archive";
+const KEEP_DAYS = 729; // 인스타는 최근 2년까지만 줌
+export type ArchiveScope = { since: string; until: string | null; lastDay: string };
+type ContractDates = { contract_date?: unknown; contract_state?: unknown; contract_ended_on?: unknown; contract_end?: unknown };
+/** 그 CC의 과거분 범위. until: 계약 종료일(계약 중이면 null). lastDay: 지금 받을 수 있는 마지막 날 — 인스타 숫자가 최대 48시간 늦으므로 3일 전까지.
+ *  계약이 끝났는데 종료일을 모르면 어디까지 받아도 되는지 알 수 없으므로 null */
+export function archiveScope(c: ContractDates, today: string): ArchiveScope | null {
+  const day = (v: unknown) => (v ? String(v).slice(0, 10) : null);
+  const contract = day(c.contract_date), oldest = addDays(today, -KEEP_DAYS);
+  let since = contract && contract < ARCHIVE_SINCE ? contract : ARCHIVE_SINCE;
+  if (since < oldest) since = oldest;
+  const settled = addDays(today, -3);
+  if (c.contract_state !== "ended") return { since, until: null, lastDay: settled };
+  const until = day(c.contract_ended_on) ?? day(c.contract_end);
+  return until ? { since, until, lastDay: until < settled ? until : settled } : null;
+}
+/** 숫자가 확정된 뒤(그날이 끝나고 48시간 후)에 받은 값인지 */
+export const isSettled = (date: string, capturedAt: unknown) => Date.parse(String(capturedAt)) >= Date.parse(`${addDays(date, 3)}T00:00:00+09:00`);
+
+const DAY_KEYS = ["follows", "unfollows", "reach", "views", "accounts_engaged", "total_interactions"] as const;
+const ZERO_RUN = 7;
+/** 모든 값이 0인 날이 7일 이상 이어진 구간 [첫날, 끝날]. 실제 0인지 인스타가 값을 안 준 것인지 알 수 없음 → 「확인 필요」, 합계·추정에서 뺌 */
+export function zeroRuns(rows: Record<string, unknown>[]): [string, string][] {
+  const zero = (r: Record<string, unknown>) => { const v = DAY_KEYS.map((k) => r[k]).filter((x) => x != null); return v.length > 0 && v.every((x) => Number(x) === 0); };
+  const days = rows.filter(zero).map((r) => String(r.date).slice(0, 10)).sort();
+  return splitSegments(days.map((date) => ({ date })), 1).filter((s) => s.length >= ZERO_RUN).map((s) => [s[0].date, s[s.length - 1].date]);
+}
+export const inRuns = (runs: [string, string][], date: string) => runs.some(([a, b]) => date >= a && date <= b);
+
 /** 게시물의 투고일(일본 날짜): 실제 시각(posted_at)이 있으면 그것으로, 없으면 저장된 투고일(published_at) */
 export function postedDay(c: { posted_at?: string | null; published_at?: string | null }): string | null {
   return jstDay(c.posted_at) ?? (c.published_at ? String(c.published_at).slice(0, 10) : null);

@@ -2,6 +2,7 @@
 // CC 본인 로그인(ig_accounts 토큰) 없이 팔로워 수·게시물·좋아요·댓글(가능하면 조회수)을 수집.
 // 환경변수(서버 전용): IG_DISCOVERY_USER_ID, IG_DISCOVERY_TOKEN
 // ⚠️ 토큰 값은 응답·로그·DB 어디에도 남기지 않는다. (요청 URL에만 사용)
+import { igApiVersion } from "@/lib/ig/version";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import type { NextRequest } from "next/server";
 import type { ReelRaw } from "@/lib/ingest/provider";
@@ -10,7 +11,6 @@ import { upsertReelsToContents } from "./sync";
 import { jstDay } from "./rules";
 import { isDisabledUser, DISABLED_MSG } from "@/lib/auth/active";
 
-const API_VERSION = "v21.0";
 /** 과거분 일괄 수집 시작일 */
 export const BACKFILL_SINCE = "2026-09-01";
 /** CC 사이 간격(ms) — 호출 횟수 제한 대비 */
@@ -77,7 +77,7 @@ async function fetchPage(username: string, opts: { after?: string; limit: number
       access_token: token,
     });
     let res: Response;
-    try { res = await fetch(`${graphHost(token)}/${API_VERSION}/${encodeURIComponent(userId)}?${p.toString()}`, { cache: "no-store" }); }
+    try { res = await fetch(`${graphHost(token)}/${igApiVersion()}/${encodeURIComponent(userId)}?${p.toString()}`, { cache: "no-store" }); }
     catch (e) { throw new DiscoveryError("other", scrub((e as Error).message || "네트워크 오류", token)); }
     const j = await res.json().catch(() => ({}));
     return { ok: res.ok && !j.error, j };

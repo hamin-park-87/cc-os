@@ -24,7 +24,8 @@ const ALLOWED = new Set(`creators id code name handle followers status dormant c
   contents product brandName kind videoStatus plannedDate publishedAt permalink thumbnailUrl caption views reach likes comments saves shares watch
   sheets title description fileUrl doc body attachments url version savedAt savedBy error
   data rows period key start end days base prevStart prevEnd connected basis now prev posts reachMedian saveRate shareRate engRate skipRate followersAt followersFrom change changePct
-  date follows unfollows pr month monthPrev monthKey nonFollowerPct engaged linkTaps brand thumb day elapsed own brands audience female unknown ages countries cities regions timeframe summary k pct median best avg stories postedAt insufficient profile_visits tap_forward tap_back tap_exit swipe_forward`.split(/\s+/));
+  date follows unfollows pr month monthPrev monthKey nonFollowerPct engaged linkTaps brand thumb day elapsed own brands audience female unknown ages countries cities regions timeframe summary k pct median best avg stories postedAt insufficient profile_visits tap_forward tap_back tap_exit swipe_forward
+  est estHide stored check`.split(/\s+/));
 
 let T, db, uploads;
 function reset(opts = {}) {
@@ -61,6 +62,7 @@ const sv = (o = {}) => ({ creatorId: CC, month: M, body: "새 글", attachments:
 const fbUrl = (id = CC, m = M) => `/api/feedback?creatorId=${id}&month=${m}`;
 const CALLS = {
   "인사이트 CC별": (w) => insights.GET(req(w, `/api/insights?view=creator&creatorId=${CC}&period=7d`)), "인사이트 전체 비교": (w) => insights.GET(req(w, "/api/insights?view=compare&period=30d")),
+  "인사이트 전체 기간": (w) => insights.GET(req(w, `/api/insights?view=creator&creatorId=${CC}&period=all`)), "인사이트 전체 기간 비교": (w) => insights.GET(req(w, "/api/insights?view=compare&period=all")),
   "CC 목록": (w) => creators.GET(req(w, "/api/insight-viewer/creators")), "게시물": (w) => contents.GET(req(w, `/api/insight-viewer/contents?creatorId=${CC}`)),
   "오리엔시트": (w) => orient.GET(req(w, `/api/insight-viewer/orient?creatorId=${CC}&month=${M}`)), "피드백 읽기": (w) => feedback.GET(req(w, fbUrl())),
   "이미지 업로드": (w) => image.POST(req(w, "/api/feedback/image", form())), "피드백 저장": (w) => feedback.POST(req(w, "/api/feedback", sv())), "피드백 충돌": (w) => feedback.POST(req(w, "/api/feedback", sv({ version: null }))),
@@ -79,6 +81,13 @@ test("금액·개인정보: 열람자가 받는 모든 API 응답에 하나도 �
   for (const [k, { status, json }] of Object.entries(r)) { assert.equal(status, k === "피드백 충돌" ? 409 : 200, k); assertClean(k, json); }
   // 빈 응답이라서 통과한 것이 아님을 확인
   assert.equal(r["CC 목록"].json.creators.length, 3); assert.equal(r["게시물"].json.contents[0].reach, 80); assert.equal(r["인사이트 CC별"].json.data.posts.length, 1); assert.ok(r["인사이트 전체 비교"].json.rows.length); assert.equal(r["피드백 읽기"].json.doc.body, "기존 글");
+});
+test("추정 정확도 표와 계약 시작일은 운영진에게만", async () => {
+  const get = async (w, q) => { const r = await insights.GET(req(w, "/api/insights?" + q)); return { status: r.status, json: await r.json() }; };
+  assert.equal((await get("viewer", "view=accuracy")).status, 403); assert.equal((await get("ah", "view=accuracy")).status, 403);
+  const a = await get("admin", "view=accuracy"); assert.equal(a.status, 200); assert.deepEqual(a.json.accuracy.map((x) => x.id).sort(), [CC, CC2, CC_END, uid(4)]); // 활성 상태인 계정 전부 (화면에서 CC만 골라 보여 줌)
+  const one = "view=creator&period=all&creatorId=" + CC;
+  assert.ok((await get("admin", one)).json.data.contractStart); assert.equal("contractStart" in (await get("viewer", one)).json.data, false);
 });
 test("금액·개인정보: 검사 자체가 동작함 (일부러 넣으면 걸림)", () => {
   assert.throws(() => assertClean("x", { creators: [{ id: "1", fee: 0 }] }), /허용 목록/);
@@ -108,7 +117,7 @@ const API = new URL("../src/app/api/", import.meta.url);
 const routes = fs.readdirSync(API, { recursive: true }).map((f) => String(f).replaceAll("\\", "/")).filter((f) => f.endsWith("/route.ts"));
 test("권한: 새 확인 함수는 인사이트·피드백 API에서만 씀. requireActiveAdmin은 그대로", () => {
   const uses = routes.filter((f) => /requireInsightViewer|insightViewer\/route/.test(fs.readFileSync(new URL(f, API), "utf8"))).sort();
-  assert.deepEqual(uses, ["feedback/image/route.ts", "feedback/route.ts", "insight-viewer/contents/route.ts", "insight-viewer/creators/route.ts", "insight-viewer/orient/route.ts", "insights/route.ts"]);
+  assert.deepEqual(uses, ["content-thumbs/route.ts", "feedback/image/route.ts", "feedback/route.ts", "insight-viewer/contents/route.ts", "insight-viewer/creators/route.ts", "insight-viewer/orient/route.ts", "insights/route.ts"]);
   const src = fs.readFileSync(new URL("../src/lib/auth/requireAdminApi.ts", import.meta.url), "utf8");
   assert.match(src, /caller\?\.role !== "admin"/); assert.doesNotMatch(src, /insight/i);
 });

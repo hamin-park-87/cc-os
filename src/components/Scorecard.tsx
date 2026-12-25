@@ -4,6 +4,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Bundle } from "./dashboards";
 import { Modal } from "./Modal";
+import { ThumbImg } from "./Thumb";
 import { CreatorStateBadge } from "./CreatorStateBadge";
 import { T } from "@/lib/i18n";
 import { fmt, yen } from "@/lib/format";
@@ -315,7 +316,7 @@ function PostsModal({ title, list, planned, note, onClose }: { title: string; li
       {!list.length ? <div className="note">{note ?? T("해당 게시물이 없어요.")}</div> :
         <div className="sc-posts">{list.map((p) => (
           <a key={p.id} className="sc-post" href={p.permalink || undefined} target="_blank" rel="noreferrer" onClick={(e) => { if (!p.permalink) e.preventDefault(); }}>
-            {p.thumbnailUrl ? <img src={p.thumbnailUrl} alt="" loading="lazy" onError={(e) => { (e.currentTarget as HTMLImageElement).style.visibility = "hidden"; }} /> : <span className="sc-thumb-empty">▶</span>}
+            <ThumbImg id={p.id} url={p.thumbnailUrl} empty={<span className="sc-thumb-empty">▶</span>} />
             <span className="sc-post-b">
               <b>{p.product || T("(제목 없음)")}</b>
               <small>{md(p.date)} · {T(KIND[p.kind] ?? p.kind)}{p.brand ? ` · ${p.brand}` : ""}{p.views ? ` · ${fmt(p.views)}${T("회")}${p.d7 === false ? ` (${p.elapsed != null ? `${T("게시")} ${p.elapsed}${T("일 후")}` : T("최신값")})` : ""}` : ""}</small>

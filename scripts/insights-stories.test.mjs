@@ -13,7 +13,7 @@ function ig(over = () => null) {
   const urls = [];
   globalThis.fetch = async (u) => {
     const url = new URL(String(u)); urls.push(url);
-    const p = url.pathname.replace("/v21.0/", ""), metric = url.searchParams.get("metric") ?? "";
+    const p = url.pathname.replace(/^\/v\d+\.\d\//, ""), metric = url.searchParams.get("metric") ?? "";
     const j = over(p, metric, url) ?? (p.endsWith("/stories") ? { data: [{ id: "s1", timestamp: "2026-12-24T01:00:00+0000" }] }
       : metric === "navigation" ? nav({ tap_forward: 5, TAP_EXIT: 2 }) : { data: [val("views", 30), val("reach", 20), val("shares", 0)] });
     return { ok: !j.error, json: async () => j };

@@ -10,11 +10,11 @@ export function sampleRaw(creators: Creator[], today: string): RawCreator[] {
     const connected = n % 4 !== 2, lacking = n % 5 === 4;
     let f = c.followers || 12000;
     const followers = [], daily = [], posts: RawPost[] = [];
-    for (let i = 1; i <= (lacking ? 4 : 95); i++) {
+    for (let i = 1; i <= (lacking ? 4 : 230); i++) {
       const date = addDays(today, -i), d = rnd(-12, 40);
-      if (i < 14 || i > 19) followers.push({ date, followers: f }); // 6일치 비움 → 선이 끊기는지 확인
+      if (i < 14 || (i > 19 && i <= 95)) followers.push({ date, followers: f }); // 6일치 비움 → 선이 끊기는지 확인
       f -= d;
-      if (connected && i <= 20) daily.push({ date, follows: d + 15, unfollows: 15 });
+      if (connected && i !== 180) daily.push({ date, follows: d + 15, unfollows: 15 });
       if (rnd(0, 2) === 0) {
         const reach = rnd(1500, 60000), pr = rnd(0, 3) === 0;
         posts.push({ id: `${c.id}-${i}`, kind: pr ? "pr" : "own", brand: pr ? ["abib", "naming", "amuse"][rnd(0, 2)] : null, title: pr ? "브랜드 콘텐츠" : `데일리 메이크업 ${i}`, permalink: `https://www.instagram.com/reel/SAMPLE${n}_${i}/`, thumb: null, day: date,
@@ -25,7 +25,7 @@ export function sampleRaw(creators: Creator[], today: string): RawCreator[] {
     const ages: [string, number][] = [["13–17", 6], ["18–24", 44], ["25–34", 33], ["35–44", 11], ["45+", 6]];
     return {
       id: c.id, code: c.code ?? null, name: c.name, handle: c.handle ?? null, dormant: !!c.dormant, contractState: c.contractState === "ended" ? "ended" : "active", contractEndedOn: c.contractEndedOn ?? null,
-      connected, followers, daily, posts,
+      connected, followers, daily, posts, contractStart: addDays(today, -115 + n * 5),
       months: [{ month: m1, reach: 182000, reach_followers: 41000, reach_non_followers: 141000, views: 410000, accounts_engaged: 9200, profile_links_taps: 130 }, { month: m2, reach: 150300, reach_followers: 45000, reach_non_followers: 105300, views: 388000, accounts_engaged: 8800, profile_links_taps: null }],
       audience: { female: 60 + rnd(0, 28), unknown: 55 + rnd(0, 15), ages, countries: [["JP", 91], ["KR", 3], ["TW", 2]], cities: [["Tokyo", 18], ["Osaka", 9]], date: `${m1}-28` },
       engaged: n % 2 ? null : { female: 82, unknown: 48, ages, date: `${m1}-28`, timeframe: "this_month" },
