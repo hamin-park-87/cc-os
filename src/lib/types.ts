@@ -115,7 +115,7 @@ export interface Creator {
   shiftRemote?: boolean | null;       // 리모트 여부
   fixedCostTax?: "excl" | "incl" | null; // 월 보수 税別/税込 — 계약 관리에서 열람자에게만
   // 연동
-  ig?: { status: IgStatus; linkedAt?: string | null; expiresAt?: string | null; lastSyncedAt?: string | null };
+  ig?: { status: IgStatus; linkedAt?: string | null; expiresAt?: string | null; lastSyncedAt?: string | null; failCount?: number | null }; // failCount: 일시 오류가 이어진 일수
 }
 
 export interface Contract { id: string; brandId: string; yearMonth: string; quota: number; unitPrice: number; monthlyAmount?: number | null; note?: string | null }

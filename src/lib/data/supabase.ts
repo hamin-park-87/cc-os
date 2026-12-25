@@ -50,7 +50,7 @@ const mapCreator = (r: Row, ig?: Row): Creator => ({
   prCap: r.pr_cap, shiftPerWeek: r.shift_per_week != null ? Number(r.shift_per_week) : r.shift_per_week,
   shiftRemote: r.shift_remote,
   // 보수·지급일·세금·계약서 링크는 creators 에서 읽지 않음 (계약 관리 → 열람자에게만 따로 합쳐짐)
-  ig: ig ? { status: ig.status, linkedAt: ig.linked_at, expiresAt: ig.expires_at, lastSyncedAt: ig.last_synced_at } : undefined,
+  ig: ig ? { status: ig.status, linkedAt: ig.linked_at, expiresAt: ig.expires_at, lastSyncedAt: ig.last_synced_at, failCount: ig.fail_count } : undefined,
 });
 const mapContent = (r: Row, bName: Map<string, string>, cName: Map<string, string>, m: Row): Content => ({
   id: r.id, brandId: bName.get(r.brand_id) ?? null, brandName: r.client ?? bName.get(r.brand_id) ?? "", creatorId: r.creator_id,
@@ -139,7 +139,8 @@ async function qDeals(): Promise<Row[]> {
   return [...byId.values()];
 }
 // IG 연동 상태: 접속 토큰(token)은 화면에 필요 없으므로 가져오지 않음
-const IG_COLS = "creator_id,status,linked_at,expires_at,last_synced_at";
+// ⚠️ 브라우저는 supabase/ig_token_guard.sql 에서 허용한 칸만 읽을 수 있음 → 칸을 더하려면 그 파일의 허용 목록에도 넣고 먼저 실행해야 함 (안 그러면 연동 상태가 모두 「미연결」로 보임)
+const IG_COLS = "creator_id,status,linked_at,expires_at,last_synced_at,fail_count";
 
 export const supabaseProvider: DataProvider = {
   async brands() { return (await q("brands")).map(mapBrand); },

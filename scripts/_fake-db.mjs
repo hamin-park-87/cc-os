@@ -30,7 +30,7 @@ export function fakeDb(tables, opts = {}) {
       if (st.op === "insert" && opts.unique?.[t] && [].concat(st.val).some((v) => rows.some((r) => opts.unique[t].every((k) => r[k] === v[k])))) return { data: null, error: { code: "23505", message: "duplicate key" } };
       for (const v of [].concat(st.val)) {
         const ex = st.op === "upsert" && rows.find((r) => keys.every((k) => v[k] != null && r[k] === v[k]));
-        if (ex) { if (!st.ignore) Object.assign(ex, v); } else { rows.push(last = { id: `new${++seq}`, ...v }); added.push(last); }
+        if (ex) { if (!st.ignore) Object.assign(ex, v); } else { rows.push(last = { id: t === "ig_collect_runs" ? ++seq + 1e6 : `new${++seq}`, ...v }); added.push(last); }
       }
       return { data: st.single ? last && { ...last } : st.ret ? added.map((r) => ({ ...r })) : null, error: null };
     };
