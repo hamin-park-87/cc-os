@@ -198,7 +198,8 @@ function PrCompare({ d, hint }: { d: CreatorInsight; hint: string }) {
       {row("pr", d.brands.length ? <button type="button" className="ins-link" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? "▾" : "▸"} PR{named > 0 && <> ({T("브랜드")} {named})</>}</button> : "PR", d.pr)}
       {open && d.brands.map((b) => row(`b-${b.noCard ? "x" : ""}-${b.brand}`, b.noCard ? T("카드 없음") : b.brand, b, true))}
       {row("own", T("일반"), d.own)}
-    </tbody></table></div></div>);
+    </tbody></table></div>
+    {open && d.brands.reduce((n, b) => n + b.posts, 0) > d.pr.posts && <div className="ins-foot" style={{ marginBottom: 0 }}>{T("한 게시물에 여러 브랜드가 있으면 브랜드마다 1건씩 셌어요.")}</div>}</div>);
 }
 
 function AudienceCard({ d }: { d: CreatorInsight }) {
@@ -271,11 +272,12 @@ function AccuracyCard({ creators, ids }: { creators: Creator[]; ids: Set<string>
   const { r, err } = useInsight({ view: "accuracy", period: "all" }, creators);
   const order = new Map(creators.map((c, i) => [c.id, i]));
   const rows = (r?.accuracy ?? []).filter((x) => ids.has(x.id)).sort((a, b) => (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0));
-  const verdict: Record<string, string> = { few: "비교할 기록 부족 → 추정 숨김", error: "오차 2% 초과 → 추정 숨김", swapped: "팔로우·언팔로우 뒤바뀜 의심 → 추정 숨김" };
+  const verdict: Record<string, string> = { few: "비교할 기록 부족 → 추정 숨김", error: "평균 오차나 첫 기록까지 오차 2% 초과 → 추정 숨김", swapped: "팔로우·언팔로우 뒤바뀜 의심 → 추정 숨김" };
+  const off = (err: number | null, n: number | null) => (err == null || n == null ? null : `${err}% (${sign(n)}${T("명")})`);
   return (<div className="card pad ins-sec"><div className="sec-h" style={{ margin: "0 0 6px" }}><h2>{T("팔로워 추정 정확도")}</h2><span className="hint">{T("실제 기록이 있는 기간에 같은 방식으로 계산해 비교")}</span></div>
     {err ? <div className="note">{T("불러오지 못했어요")}: {err}</div> : !r ? <div className="note">{T("불러오는 중…")}</div> : <>
-      <div className="ins-foot" style={{ marginTop: 0 }}>{T("비교한 기간보다 더 과거로 갈수록 실제 오차는 이 표보다 커질 수 있어요.")}</div>
-      <div className="ins-scroll"><table className="ins-table"><thead><tr>{["CC", "비교 기간", "비교한 날", "이어지지 않은 날", "평균 오차", "최대 오차", "판정"].map((l, i) => <th key={l} className={i > 1 && i < 6 ? "r" : ""}>{T(l)}</th>)}</tr></thead>
-        <tbody>{rows.map((x) => <tr key={x.id}><td><b>{withCode(x.name)}</b></td><td className="num">{x.from ? span(x.from, x.to!) : "—"}</td><td className="num r">{x.compared}{T("일")}</td><td className="num r">{x.missing}{T("일")}</td><td className="num r"><Val v={pc(x.avgErr)} /></td><td className="num r"><Val v={x.maxErr == null ? null : `${x.maxErr}% (${sign(x.diff!)}${T("명")})`} /></td><td>{T(x.hide ? verdict[x.hide] : "추정 표시")}</td></tr>)}</tbody></table></div></>}
+      <div className="ins-foot" style={{ marginTop: 0 }}>{T("평균 오차나 첫 기록까지 오차가 2%를 넘으면 추정을 숨겨요. 「첫 기록까지 오차」는 가장 최근 기록에서 첫 실제 기록까지 거꾸로 계산했을 때의 차이예요. 「하루 최대 오차」는 다음 날 상쇄되기도 해서 참고만 해요.")} {T("비교한 기간보다 더 과거로 갈수록 실제 오차는 이 표보다 커질 수 있어요.")}</div>
+      <div className="ins-scroll"><table className="ins-table"><thead><tr>{["CC", "비교 기간", "비교한 날", "이어지지 않은 날", "평균 오차", "첫 기록까지 오차", "하루 최대 오차", "판정"].map((l, i) => <th key={l} className={i > 1 && i < 7 ? "r" : ""}>{T(l)}</th>)}</tr></thead>
+        <tbody>{rows.map((x) => <tr key={x.id}><td><b>{withCode(x.name)}</b></td><td className="num">{x.from ? span(x.from, x.to!) : "—"}</td><td className="num r">{x.compared}{T("일")}</td><td className="num r">{x.missing}{T("일")}</td><td className="num r"><Val v={pc(x.avgErr)} /></td><td className="num r"><Val v={off(x.firstErr, x.firstDiff)} /></td><td className="num r"><Val v={off(x.maxErr, x.diff)} /></td><td>{T(x.hide ? verdict[x.hide] : "추정 표시")}</td></tr>)}</tbody></table></div></>}
   </div>);
 }

@@ -101,16 +101,17 @@ test("인스타를 연동한 적이 없는 CC는 표시를 붙임 (등록된 게
 });
 
 // 요청서 ⑩의 2026년 11월 대조표: [팔로우−언팔로우, 조회수, 도달, 투고 수]
-const NOV = { merumi: [2605, 1655503, 389006, 19], hina: [3762, 7332107, 2389333, 19], rui: [-36, 1153766, 152579, 11], momoco: [2557, 2265676, 210879, 17], "hirota momo": [-500, 1004630, 181170, 26], chihiro: [1414, 6689977, 2328580, 22], noa: [511, 1116727, 220902, 29], momoka: [1948, 3013098, 489672, 36], ryuoong: [759, 1608731, 353959, 19], koharu: [6419, 4094665, 336436, 15], rico: [422, 800688, 85056, 19] };
+const NOV = { merumi: [2605, 1655503, 389006, 19], hina: [3762, 7332107, 2389333, 19], rui: [-36, 1153766, 152579, 11], momoco: [2557, 2265676, 210879, 17], "hirota momo": [-500, 1004630, 181170, 26], chihiro: [1414, 6689977, 2328580, 22], noa: [511, 1116727, 220902, 29], momoka: [1948, 3013098, 489672, 36], ryuoong: [759, 1608731, 353959, 19], koharu: [6419, 4094665, 336436, 15], rico: [422, 800688, 85056, 18] };
 test("2026년 11월 대조표: 하루씩 받은 값에서 표의 숫자가 그대로 나옴", () => {
   const raws = Object.entries(NOV).map(([name, [net, views, reach, posts]], i) => {
     const s = steady({ start: 30000, realFrom: i === 2 ? "2026-12-22" : "2026-12-15" }), nov = day("2026-11-01", "2026-11-30"), part = (n, j) => Math.trunc(n / 30) + (j ? 0 : n % 30);
     const daily = s.daily.map((d) => { const j = nov.indexOf(d.date); return j < 0 ? d : { ...d, follows: 900 + part(net, j), unfollows: 900, views: part(views, j) }; });
     return cc({ id: name, name, daily, followers: s.followers, months: [{ month: "2026-11", reach, views }], posts: Array.from({ length: posts }, (_, k) => post(`${i}-${k}`, nov[k % 30])) });
   });
+  const rico = raws.at(-1); rico.posts[0] = { ...rico.posts[0], kind: "pr", brand: "abib", linked: true }; rico.posts.push({ ...rico.posts[0], id: "rico-2", brand: "amuse", linked: undefined, m: {} }); // 한 게시물에 PR 카드 두 장: 등록된 줄은 19개, 투고는 18건
   for (const r of monthly(raws, [], T).rows) { const c = r.months.find((m) => m.month === "2026-11"); assert.deepEqual([c.change, c.changeEst, c.views, c.viewsDays, c.reach, c.posts], [NOV[r.name][0], true, NOV[r.name][1], 30, NOV[r.name][2], NOV[r.name][3]], r.name); }
-  const hina = raws[1], real = { ...hina, followers: [{ date: "2026-10-31", followers: steady({ start: 30000 }).at("2026-11-30") - 3762 + 25 }, ...hina.followers] }; // 10/31에 실제 기록이 있는 CC(hina·ryuoong·koharu)는 조금 달라짐
-  const c = monthly([real], [], T).rows[0].months.find((m) => m.month === "2026-11"); assert.deepEqual([c.change, c.changeEst, c.follows - c.unfollows], [3737, true, 3762]);
+  const ryuoong = raws.find((r) => r.name === "ryuoong"), real = { ...ryuoong, followers: [{ date: "2026-10-31", followers: steady({ start: 30000 }).at("2026-11-30") - 786 }, ...ryuoong.followers] }; // 10/31에 실제 기록이 있는 CC(ryuoong +786, koharu +6,787)는 표와 조금 다름
+  const c = monthly([real], [], T).rows[0].months.find((m) => m.month === "2026-11"); assert.deepEqual([c.change, c.changeEst, c.follows - c.unfollows], [786, true, 759]);
 });
 
 test("합계: 더할 수 있는 항목에만. 추정이 섞이면 추정 표시, 값이 없는 달은 몇 달치인지", () => {

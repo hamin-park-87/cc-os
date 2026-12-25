@@ -35,7 +35,7 @@ test("실제 기록이 있는 기간은 추정이 있어도 배포 전과 같은
   assert.deepEqual([m.now.followers, m.now.change, m.now.est], [15000, 3000, null]); // 실제끼리의 차이 (일별 값으로는 +300)
 });
 test("한쪽만 실제 기록이면 실제 값과 추정 값의 차이", () => {
-  const raw = now({ extra: { "2026-10-31": at("2026-10-31") - 7 } }), m = buildCreator(raw, "last_month", T); // hina·ryuoong·koharu처럼 10/31만 실제
+  const raw = now({ extra: { "2026-10-31": at("2026-10-31") - 7 } }), m = buildCreator(raw, "last_month", T); // ryuoong·koharu처럼 10/31만 실제
   assert.equal(m.now.change, null); assert.equal(m.now.est.change, 307);
 });
 test("추정을 숨기는 조건은 그대로: 비교할 날 부족·오차 2% 초과·뒤바뀜 의심이면 「기록 부족」", () => {

@@ -28,6 +28,8 @@ export function sampleRaw(creators: Creator[], today: string): RawCreator[] {
           m: { captured_at: `${addDays(today, -1)}T00:00:00Z`, reach, views: Math.round(reach * 1.4), likes: Math.round(reach * 0.03), comments: rnd(0, 60), saved: i % 7 ? Math.round(reach * rnd(5, 30) / 1000) : null, shares: Math.round(reach * rnd(1, 12) / 1000), avg_watch_time: rnd(30, 120) / 10, skip_rate: rnd(250, 600) / 10 } });
       }
     }
+    const pr = posts.find((p) => p.kind === "pr"); // 영상 하나로 두 브랜드를 소개한 예: 링크가 같은 카드 두 장
+    if (pr) { pr.linked = true; posts.push({ ...pr, id: pr.id + "-2", linked: undefined, brand: pr.brand === "abib" ? "naming" : "abib", m: {} }); }
     const ym = today.slice(0, 8) + "01", m1 = addDays(ym, -1).slice(0, 7), m2 = addDays(m1 + "-01", -1).slice(0, 7);
     const months: RawMonth[] = noLink ? [] : monthsTo(m1).map((month, i) => (month === m1 ? { month, reach: 182000, reach_followers: 41000, reach_non_followers: 141000, views: 410000, accounts_engaged: 9200, profile_links_taps: 130 }
       : { month, reach: 150300 - (month === m2 ? 0 : 9000 * (6 - i)), reach_followers: 45000, reach_non_followers: 105300, views: 388000, accounts_engaged: 8800, profile_links_taps: null }));

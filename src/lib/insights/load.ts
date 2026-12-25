@@ -4,7 +4,7 @@ import { addDays, ARCHIVE_SINCE, isMergedOwn, isPrCaption, postedDay } from "@/l
 import { audienceFromRow } from "@/lib/ig/sync";
 import type { Closing } from "./closingRow";
 import { latestMetrics } from "./latest";
-import type { Period, RawAudience, RawCreator, RawEngaged, RawMonth, RawPost, StoryView } from "./calc";
+import { postCode, type Period, type RawAudience, type RawCreator, type RawEngaged, type RawMonth, type RawPost, type StoryView } from "./calc";
 
 type Row = Record<string, unknown>;
 type Res = PromiseLike<{ data: unknown; error: { message: string } | null }>;
@@ -19,7 +19,7 @@ export async function pages(make: (from: number, to: number) => Res): Promise<{ 
   }
 }
 const MONTH = "metrics_month, reach, reach_followers, reach_non_followers, views, accounts_engaged, profile_links_taps, until:account_raw->>until"; // 원본 응답에서는 「언제까지 받은 값인지」만 꺼냄
-const POST = "id, creator_id, kind, status, product, caption, brand_id, permalink, thumbnail_url, published_at"; // caption은 #PR 판정에만 쓰고 결과에 담지 않음
+const POST = "id, creator_id, kind, status, product, caption, brand_id, permalink, thumbnail_url, published_at, ig_media_id"; // caption은 #PR 판정에, ig_media_id는 연결 여부에만 쓰고 결과에 담지 않음
 /** 월간 값·월 마감 기록까지 거슬러 갈 날짜. 달 경계에 걸친 「모두 0인 날」 구간을 알아보도록 7일 더 */
 const EDGE = 7;
 
@@ -55,7 +55,11 @@ export async function loadRaw(admin: SupabaseClient, period: Period, creatorId?:
   const st = creatorId ? await admin.from("ig_story_metrics").select("story_id, posted_at, insufficient, views, reach, shares, profile_visits, follows, tap_forward, tap_back, tap_exit, swipe_forward")
     .eq("creator_id", creatorId).order("posted_at", { ascending: false }).limit(30) : null;
   const creators = cr.rows.filter((c) => creatorId || c.status === "active");
-  const inRange = cont.rows.filter((c) => { const d = postedDay(c); return !isMergedOwn(c) && (d ? d >= period.prevStart && d <= period.end : c.kind !== "own"); }); // 투고일 없는 PR 카드는 같은 게시물(일반 투고)의 날짜를 빌려 씀 → 없으면 계산에서 빠짐
+  const live = cont.rows.filter((c) => !isMergedOwn(c)), hit = (c: Row) => { const d = postedDay(c); return d ? d >= period.prevStart && d <= period.end : c.kind !== "own"; }; // 투고일 없는 PR 카드는 같은 게시물(일반 투고)의 날짜를 빌려 씀 → 없으면 계산에서 빠짐
+  // 링크가 같은 PR 카드가 여러 장이면 한 장이라도 기간에 들 때 모두 읽음: 카드마다 투고일이 달라도 합친 뒤의 투고일로 한 번만 세게
+  const same = new Map<string, { cards: number; hit: boolean }>(), key = (c: Row) => `${c.creator_id}|${postCode((c.permalink as string) || null) ?? "#" + c.id}`;
+  for (const c of live) { const g = same.get(key(c)) ?? { cards: 0, hit: false }; same.set(key(c), { cards: g.cards + (c.kind === "own" ? 0 : 1), hit: g.hit || hit(c) }); }
+  const inRange = live.filter((c) => { const g = same.get(key(c))!; return hit(c) || (g.cards > 1 && g.hit); });
   const [metrics, auds] = await Promise.all([
     latestMetrics(admin, inRange.map((c) => String(c.id))),
     Promise.all(creators.map(async (c) => {
@@ -82,7 +86,7 @@ export async function loadRaw(admin: SupabaseClient, period: Period, creatorId?:
       daily: (D.get(id) ?? []).map((r) => ({ ...r, date: String(r.date).slice(0, 10) }) as RawCreator["daily"][number]),
       closed: (C.get(id) ?? []).map((r) => ({ month: String(r.month), views: r.views, views_days: r.views_days, reach: r.reach, reach_days: r.reach_days, accounts_engaged: r.accounts_engaged }) as NonNullable<RawCreator["closed"]>[number]),
       months: (F.get(id) ?? []).filter((r) => r.metrics_month).map((r) => ({ ...r, month: String(r.metrics_month) }) as unknown as RawMonth),
-      posts: (P.get(id) ?? []).map((r): RawPost => ({ id: String(r.id), kind: String(r.kind), ...(r.kind === "own" && isPrCaption(r.caption) ? { tagged: true } : {}), brand: r.brand_id ? brand.get(r.brand_id) ?? null : null, title: String(r.product || "—"), permalink: (r.permalink as string) || null, thumb: (r.thumbnail_url as string) || null, day: postedDay(r), m: metrics.get(String(r.id)) ?? {} })),
+      posts: (P.get(id) ?? []).map((r): RawPost => ({ id: String(r.id), kind: String(r.kind), ...(r.kind === "own" && isPrCaption(r.caption) ? { tagged: true } : {}), ...(r.ig_media_id ? { linked: true as const } : {}), brand: r.brand_id ? brand.get(r.brand_id) ?? null : null, title: String(r.product || "—"), permalink: (r.permalink as string) || null, thumb: (r.thumbnail_url as string) || null, day: postedDay(r), m: metrics.get(String(r.id)) ?? {} })),
       audience, engaged, stories: (st?.data ?? []).map((s) => ({ id: s.story_id, postedAt: s.posted_at, insufficient: s.insufficient, views: s.views, reach: s.reach, shares: s.shares, profile_visits: s.profile_visits, follows: s.follows, tap_forward: s.tap_forward, tap_back: s.tap_back, tap_exit: s.tap_exit, swipe_forward: s.swipe_forward }) as StoryView),
     };
   });

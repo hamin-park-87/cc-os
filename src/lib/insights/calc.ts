@@ -1,7 +1,7 @@
 // 인사이트 화면 계산 (요청서 ⑦-3). 화면·DB와 분리된 순수 계산만 — 서버(/api/insights)와 테스트가 씀.
 // 원칙: 도달은 중앙값 · 비율은 합계÷합계(도달 없는 게시물 제외) · 값이 없으면 0이 아니라 null · 금액은 다루지 않음
 import { addDays, ARCHIVE_SINCE, coveredDays, diffDays, elapsedDays, followerPoints, inRuns, monthEnd, pointAt, zeroRuns, type LatestMetric } from "@/lib/ig/rules";
-import { accuracy, estimateFollowers, type Accuracy, type DailyRow, type HideReason } from "./estimate";
+import { accuracy, estimateFollowers, followersOn, type Accuracy, type DailyRow, type HideReason } from "./estimate";
 
 export type PeriodKey = "7d" | "30d" | "this_month" | "last_month" | "all";
 export const PERIODS: PeriodKey[] = ["7d", "30d", "this_month", "last_month", "all"];
@@ -19,8 +19,9 @@ export function periodRange(key: PeriodKey, today: string): Period {
 }
 
 // ── 입력 (서버가 DB에서 모은 CC 1명분) ──
-/** tagged: PR 카드가 없는 일반 투고인데 캡션에 #PR·#ad·#광고가 있음. 캡션 원문은 서버 밖으로 보내지 않으므로 여기에 담지 않음 */
-export type RawPost = { id: string; kind: string; tagged?: boolean; brand: string | null; title: string; permalink: string | null; thumb: string | null; day: string | null; m: LatestMetric };
+/** tagged: PR 카드가 없는 일반 투고인데 캡션에 #PR·#ad·#광고가 있음. 캡션 원문은 서버 밖으로 보내지 않으므로 여기에 담지 않음.
+ *  linked: 인스타 게시물과 연결돼 지표를 받는 줄. cards: 링크가 같은 PR 카드 여러 장을 1건으로 합쳤을 때 그 카드들 (dedupePosts가 채움) */
+export type RawPost = { id: string; kind: string; tagged?: boolean; linked?: true; cards?: { id: string; brand: string | null }[]; brand: string | null; title: string; permalink: string | null; thumb: string | null; day: string | null; m: LatestMetric };
 /** metrics_captured_at: 월간 값을 받은 시각. until: 달 중간(계약 종료일)까지만 받았을 때 그 마지막 날 */
 export type RawMonth = { month: string; metrics_captured_at?: string | null; until?: string | null } & Partial<Record<"reach" | "reach_followers" | "reach_non_followers" | "views" | "accounts_engaged" | "profile_links_taps", number | null>>;
 export type Split = { female: number | null; unknown: number | null; ages: [string, number][] };
@@ -67,23 +68,28 @@ export function postStats(posts: RawPost[]): PostStats {
   };
 }
 
-const code = (u: string | null) => u?.match(/\/(?:reels?|p|tv)\/([A-Za-z0-9_-]+)/)?.[1] ?? null;
+/** 게시물 주소에서 게시물마다 다른 글자. 게시물 주소가 아니면 null */
+export const postCode = (u: string | null) => u?.match(/\/(?:reels?|p|tv)\/([A-Za-z0-9_-]+)/)?.[1] ?? null;
 const hasCard = (p: { kind: string }) => p.kind !== "own";
 /** 인사이트에서 PR로 계산하는 게시물: PR 카드가 있거나, 캡션에 #PR이 있는 일반 투고. 평가·이행률·정산은 이 판정을 쓰지 않음(contents.kind 그대로) */
 export const isPr = (p: { kind: string; tagged?: boolean }) => hasCard(p) || !!p.tagged;
-/** 같은 게시물이 PR 카드와 일반 투고로 두 번 있으면 PR 카드만 남기고 지표를 합침 (DB에서 합치기 전에도 두 번 세지 않게) */
-export function dedupePosts(posts: RawPost[]): RawPost[] {
-  const prBy = new Map<string, RawPost>();
-  const out = posts.filter(hasCard).map((p) => ({ ...p, m: { ...p.m } }));
-  for (const p of out) { const c = code(p.permalink); if (c) prBy.set(c, p); }
-  for (const o of posts.filter((p) => !hasCard(p))) {
-    const c = code(o.permalink), pr = c ? prBy.get(c) : undefined;
-    if (!pr) { out.push(o); continue; }
-    for (const [k, v] of Object.entries(o.m)) if (v != null && pr.m[k as keyof LatestMetric] == null) (pr.m as Record<string, unknown>)[k] = v;
-    pr.day ??= o.day; pr.thumb ??= o.thumb;
-  }
-  return out;
+/** 링크가 같은 줄들을 게시물 1건으로. 앞의 줄에 없는 값만 뒤의 줄에서 채움.
+ *  PR 카드가 1장이면 카드 → 일반 투고 순. 여러 장이면(영상 하나로 여러 브랜드를 소개) 인스타와 연결된 줄 → 투고일이 이른 줄 순 */
+function mergeSame(rows: RawPost[]): RawPost {
+  const many = rows.filter(hasCard).length > 1, rank = (p: RawPost) => (p.linked ? "0" : "1") + (p.day ?? "9");
+  const list = many ? [...rows].sort((a, b) => (rank(a) < rank(b) ? -1 : rank(a) > rank(b) ? 1 : 0)) : rows, cards = list.filter(hasCard), m: LatestMetric = { ...list[0].m };
+  for (const r of list) for (const [k, v] of Object.entries(r.m)) if (v != null && m[k as keyof LatestMetric] == null) (m as Record<string, unknown>)[k] = v;
+  return { ...cards[0], m, day: list.find((r) => r.day)?.day ?? null, thumb: list.find((r) => r.thumb)?.thumb ?? null, ...(many ? { cards: cards.map(({ id, brand }) => ({ id, brand })) } : {}) };
 }
+/** 같은 게시물이 PR 카드 여러 장이나 PR 카드와 일반 투고로 있으면 PR 1건으로 합침. 인사이트에서만 씀 — contents, PR 투고 건수, 이행률, 평가, 정산은 카드마다 그대로 셈 */
+export function dedupePosts(posts: RawPost[]): RawPost[] {
+  const same = new Map<string, RawPost[]>(), rest: RawPost[] = [];
+  for (const p of posts.filter(hasCard)) { const k = postCode(p.permalink) ?? `#${p.id}`; same.set(k, [...(same.get(k) ?? []), p]); }
+  for (const o of posts.filter((p) => !hasCard(p))) { const g = same.get(postCode(o.permalink) ?? ""); if (g) g.push(o); else rest.push(o); }
+  return [...[...same.values()].map(mergeSame), ...rest];
+}
+/** 그 게시물의 브랜드 (같은 이름은 한 번). 모르면 null이 들어 있음 */
+const brandsOf = (p: RawPost) => [...new Set((p.cards ?? [p]).map((c) => c.brand))];
 // 연결이 끊긴 CC는 공개 데이터(좋아요·댓글)만 남김
 const publicOnly = (m: LatestMetric): LatestMetric => ({ likes: m.likes, comments: m.comments, captured_at: m.captured_at });
 
@@ -91,7 +97,7 @@ const publicOnly = (m: LatestMetric): LatestMetric => ({ likes: m.likes, comment
 export type ChangeEst = Record<"followers" | "change" | "changePct", number | null>;
 /** followers·change: 실제 기록만. est: 실제 기록만으로 기간 증감을 계산할 수 없을 때만 (화면에 「추정」을 붙임) */
 export type PeriodStats = PostStats & { followers: number | null; followersAt: string | null; followersFrom: string | null; change: number | null; changePct: number | null; est: ChangeEst | null };
-/** 추정 팔로워 (날짜 → 값). 숨기는 조건(비교할 날 부족·오차 2% 초과·뒤바뀜 의심)에 걸리면 비어 있음 */
+/** 추정 팔로워 (날짜 → 값). 숨기는 조건(비교할 날 부족·오차가 큼·뒤바뀜 의심)에 걸리면 비어 있음 */
 function estimated(raw: RawCreator, since: string): { hide: HideReason | null; by: Map<string, number> } {
   const hide = accuracy(raw.followers, raw.daily).hide;
   return { hide, by: new Map((hide ? [] : estimateFollowers(raw.followers, raw.daily, since)).map((p) => [p.date, p.followers])) };
@@ -101,8 +107,9 @@ function followerChange(raw: RawCreator, start: string, end: string, by: Map<str
   const before = addDays(start, -1), pts = followerPoints(raw.followers), last = pointAt(pts, end), base = whole ? pts.find((p) => p.date >= start) : pointAt(pts, before);
   const ok = last && base && last.date > base.date, diff = (a: number, b: number) => ({ change: a - b, changePct: r2(((a - b) / b) * 100) });
   let est: ChangeEst | null = null;
-  if (!whole && !(last && base)) { // 실제 기록이 한쪽이라도 없을 때만
-    const e = last ? null : by.get(end) ?? null, a = last?.followers ?? e, b = base?.followers ?? by.get(before);
+  if (!whole && !(last && base)) { // 실제 기록이 한쪽이라도 없을 때만. 두 날의 값은 마감과 같은 순서로 고름
+    const on = (d: string) => { const p = followersOn(pts, by, d); return p.real?.followers ?? p.est; };
+    const a = on(end), b = on(before), e = last ? null : a;
     if (e != null || (a != null && b != null)) est = { followers: e, ...(a != null && b != null ? diff(a, b) : { change: null, changePct: null }) };
   }
   return { followers: last?.followers ?? null, followersAt: last?.date ?? null, followersFrom: ok ? base.date : null, ...(ok ? diff(last.followers, base.followers) : { change: null, changePct: null }), est };
@@ -156,13 +163,13 @@ function basisDay(raw: RawCreator, last: string | null): string | null {
   return [...days, ...(last ? [last] : [])].sort().at(-1) ?? null;
 }
 
-/** noCard: PR 카드 없이 캡션의 #PR로 판정한 게시물 (운영진에게만 보냄) */
+/** noCard: PR 카드 없이 캡션의 #PR로 판정한 게시물 (운영진에게만 보냄). brand: 여러 브랜드를 소개한 게시물이면 모두 */
 export type PostView = { id: string; pr: boolean; noCard?: true; brand: string | null; title: string; permalink: string | null; thumb: string | null; day: string; elapsed: number | null;
   views: number | null; reach: number | null; likes: number | null; comments: number | null; saveRate: number | null; shareRate: number | null; engRate: number | null; watch: number | null; skipRate: number | null };
 const noCard = (p: RawPost, staff: boolean) => (staff && !hasCard(p) && p.tagged ? { noCard: true as const } : {});
 const postView = (p: RawPost, staff: boolean): PostView => {
   const s = postStats([p]);
-  return { id: p.id, pr: isPr(p), ...noCard(p, staff), brand: p.brand, title: p.title, permalink: p.permalink, thumb: p.thumb, day: p.day!, elapsed: p.m.captured_at ? Math.max(0, elapsedDays(p.day!, p.m.captured_at)) : null,
+  return { id: p.id, pr: isPr(p), ...noCard(p, staff), brand: brandsOf(p).filter(Boolean).join(", ") || null, title: p.title, permalink: p.permalink, thumb: p.thumb, day: p.day!, elapsed: p.m.captured_at ? Math.max(0, elapsedDays(p.day!, p.m.captured_at)) : null,
     views: p.m.views ?? null, reach: p.m.reach ?? null, likes: p.m.likes ?? null, comments: p.m.comments ?? null, saveRate: s.saveRate, shareRate: s.shareRate, engRate: s.engRate, watch: p.m.avg_watch_time ?? null, skipRate: p.m.skip_rate ?? null };
 };
 /** followers: 실제 기록만. est: 추정 (실제 기록이 없는 날에만). check: 모든 값이 0인 날이 7일 이상 이어져 확인이 필요한 날 */
@@ -211,9 +218,9 @@ export function buildCreator(raw: RawCreator, key: PeriodKey, today: string, sta
       posts: cur.filter((p) => p.day === date).map((p) => ({ title: p.title, pr: isPr(p), ...noCard(p, staff) })) };
   });
   const prs = cur.filter(isPr), pr = postStats(prs), own = postStats(cur.filter((p) => !isPr(p)));
-  // 브랜드별: 이름을 모르는 것은 「—」. 카드 없는 PR은 운영진에게만 따로 묶어 보여 줌
+  // 브랜드별: 여러 브랜드를 소개한 게시물은 브랜드마다 1건. 이름을 모르는 것은 「—」. 카드 없는 PR은 운영진에게만 따로 묶어 보여 줌
   const groups = new Map<string, { brand: string; noCard?: true; list: RawPost[] }>();
-  for (const p of prs) { const g = { brand: p.brand ?? "—", ...noCard(p, staff) }, k = JSON.stringify(g); groups.set(k, { ...g, list: [...(groups.get(k)?.list ?? []), p] }); }
+  for (const p of prs) for (const b of brandsOf(p)) { const g = { brand: b ?? "—", ...noCard(p, staff) }, k = JSON.stringify(g); groups.set(k, { ...g, list: [...(groups.get(k)?.list ?? []), p] }); }
   const views = cur.map((p) => postView(p, staff));
   const monthKey = prevMonthOf(today.slice(0, 7));
   return {

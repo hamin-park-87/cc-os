@@ -81,6 +81,16 @@ test("일본어로 받으면 시트 이름·제목·설명에 한국어가 남�
   const head = [...Object.keys(f), ...Object.values(f).flatMap((r) => r[0]), ...f[TX["기준"]].flat()];
   assert.deepEqual(head.filter((x) => /[가-힣]/.test(x)), []);
 });
+test("기준 시트: 추정 정확도는 평균 오차와 첫 기록까지 오차. 하루만 크게 어긋난 CC는 추정이 들어 있고, 과거로 갈수록 벌어진 CC는 숨긴 이유를 적음 (요청서 ⑩-A-8)", async () => {
+  const get = async (o) => { const f = await read(await post("admin", o)), k = (s) => (o?.lang ? TX[s] : s); return { all: f[k("기준")].flat(), cc: f[k("기준")].filter((r) => r[0] === "CC001 cc-a").map((r) => r[1]), est: f[k("팔로워 추이")].filter((r) => r[3] === k("추정")).length }; };
+  const cut = (ok) => { for (const x of T.creator_account_snapshots) if (x.creator_id === CC && ok(x.date)) x.followers *= 0.9; };
+  cut((d) => d === "2026-10-15"); const a = await get(); // 하루만 11% 어긋남
+  assert.ok(a.cc.some((s) => /^추정 정확도: 평균 오차 0\.\d+% \/ 첫 기록까지 오차 0% \(2026-08-24~/.test(s)), JSON.stringify(a.cc)); assert.ok(a.est > 0); assert.ok(!a.cc.some((s) => s.includes("숨김")));
+  assert.ok(a.all.some((s) => /평균 오차나 첫 기록까지 오차가 2%를 넘는 CC는 추정하지 않아요/.test(s)));
+  cut((d) => d < "2026-09-01"); const b = await get(); // 평균은 2% 안이지만 첫 기록에서 11%
+  assert.equal(b.est, 0); assert.ok(b.cc.includes("평균 오차나 첫 기록까지 오차 2% 초과 → 추정 숨김"), JSON.stringify(b.cc));
+  assert.deepEqual((await get({ lang: "ja" })).all.filter((s) => /[가-힣]/.test(s)), []);
+});
 test("화면: 버튼은 운영진에게만 보이고 동의 안내가 있음", () => {
   const read = (f) => fs.readFileSync(new URL(`../src/components/${f}`, import.meta.url), "utf8");
   assert.match(read("Insights.tsx"), /\{!viewer && <ExportButton/); assert.match(read("InsightExport.tsx"), /CC 본인의 외부 사용 동의를 받은 데이터만 회사 밖으로 보내 주세요/);

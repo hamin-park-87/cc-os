@@ -27,7 +27,7 @@ export const partOf = (month: string, days: number | null) => (days != null && d
 export const jstDay = () => new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10);
 
 export const Est = () => <span className="ins-est" title={T("실제 기록이 아니라 팔로우·언팔로우 수로 거꾸로 계산한 값")}>{T("추정")}</span>;
-const HIDE: Record<string, string> = { few: "실제 기록과 비교할 날이 부족해 추정을 보여 주지 않아요.", error: "추정이 실제 기록과 2% 넘게 달라 보여 주지 않아요.", swapped: "팔로우·언팔로우 값이 뒤바뀐 것으로 보여 추정을 보여 주지 않아요." };
+const HIDE: Record<string, string> = { few: "실제 기록과 비교할 날이 부족해 추정을 보여 주지 않아요.", error: "추정이 실제 기록과 평균 2% 넘게 다르거나, 첫 실제 기록까지 2% 넘게 벌어져 보여 주지 않아요.", swapped: "팔로우·언팔로우 값이 뒤바뀐 것으로 보여 추정을 보여 주지 않아요." };
 // 값이 없을 때: 연결이 끊긴 CC면 「연결 필요」, 아니면 「—」
 export const Val = ({ v, on = true }: { v: string | null; on?: boolean }) => (v != null ? <>{v}</> : <span className="ins-none">{on ? "—" : T("연결 필요")}</span>);
 // 열람자는 「연동 상태」 화면에 갈 수 없으므로 그 안내를 뺌
