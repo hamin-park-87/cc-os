@@ -1,4 +1,5 @@
 {
+  "regions": ["hnd1"],
   "crons": [
     { "path": "/api/ig/cron", "schedule": "0 19 * * *" },
     { "path": "/api/ig/archive-cron", "schedule": "20 20 * * *" },
