@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getAdminClient } from "@/lib/supabase/admin";
+import { isContractEnded } from "@/lib/creatorState";
 import { latestMetrics } from "@/lib/insights/latest";
 
 // 공개 포트폴리오 — 특정 크리에이터의 업로드 콘텐츠(공개 작업물) + 지표. PII 없음.
@@ -11,12 +12,13 @@ export async function GET(req: NextRequest) {
   let admin;
   try { admin = getAdminClient(); } catch { return NextResponse.json({ items: [] }); }
 
-  const { data: creator } = await admin.from("creators").select("id").eq("name", name).eq("status", "active").maybeSingle();
-  if (!creator) return NextResponse.json({ items: [] });
+  const { data: creator } = await admin.from("creators").select("id, contract_state").eq("name", name).eq("status", "active").maybeSingle();
+  if (!creator || isContractEnded({ contractState: creator.contract_state })) return NextResponse.json({ items: [] }); // 계약이 끝난 CC는 이름을 직접 넣어도 보여 주지 않음
 
   const { data: contents } = await admin.from("contents")
     .select("id, product, permalink, thumbnail_url, published_at, kind, brand_id")
-    .eq("creator_id", creator.id).eq("status", "uploaded").neq("kind", "deal").limit(300);
+    .eq("creator_id", creator.id).eq("status", "uploaded").neq("kind", "deal")
+    .order("published_at", { ascending: false, nullsFirst: false }).limit(300); // 최근 투고부터 300건 (투고일이 빈 것은 맨 뒤)
   const ids = (contents ?? []).map((c) => c.id);
   const [latest, { data: brands }] = await Promise.all([
     latestMetrics(admin, ids).catch(() => new Map() as Awaited<ReturnType<typeof latestMetrics>>),

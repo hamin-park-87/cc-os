@@ -37,7 +37,7 @@ const DICT: Record<Lang, Record<string, string>> = {
     creator: "크리에이터", title: "81'DEGREE 크리에이터",
     subtitle: "일본 시장 크리에이터 라인업 · 프로필과 대표 콘텐츠 성과를 확인하세요.",
     search: "이름·핸들 검색", allCat: "모든 카테고리", byCode: "번호순", byFol: "팔로워순", byName: "이름순",
-    people: "명", loading: "불러오는 중…", noCreator: "조건에 맞는 크리에이터가 없어요.",
+    people: "명", loading: "불러오는 중…", loadFail: "불러오지 못했어요", noCreator: "조건에 맞는 크리에이터가 없어요.",
     followers: "팔로워", uploads: "업로드", avgEng: "평균 참여율", viewContent: "콘텐츠 보기 →",
     topContent: "대표 콘텐츠", noContent: "공개된 콘텐츠가 없어요.", view: "보기", theme: "테마",
   },
@@ -45,7 +45,7 @@ const DICT: Record<Lang, Record<string, string>> = {
     creator: "クリエイター", title: "81'DEGREE クリエイター",
     subtitle: "日本市場のクリエイターラインナップ · プロフィールと代表コンテンツの実績をご覧ください。",
     search: "名前・ハンドル検索", allCat: "全カテゴリ", byCode: "番号順", byFol: "フォロワー順", byName: "名前順",
-    people: "名", loading: "読み込み中…", noCreator: "条件に合うクリエイターがいません。",
+    people: "名", loading: "読み込み中…", loadFail: "読み込めませんでした", noCreator: "条件に合うクリエイターがいません。",
     followers: "フォロワー", uploads: "投稿", avgEng: "平均エンゲージ率", viewContent: "コンテンツを見る →",
     topContent: "代表コンテンツ", noContent: "公開コンテンツがありません。", view: "見る", theme: "テーマ",
   },
@@ -53,13 +53,14 @@ const DICT: Record<Lang, Record<string, string>> = {
 
 export default function PublicCreators() {
   const [rows, setRows] = useState<PubCreator[] | null>(null);
+  const [failed, setFailed] = useState(false); // 읽지 못했을 때. 「크리에이터가 없음」과 구분
   const [q, setQ] = useState(""); const [cat, setCat] = useState(""); const [sort, setSort] = useState<"code" | "followers" | "name">("code");
   const [open, setOpen] = useState<PubCreator | null>(null);
   const [theme, setTheme] = useState<string>("");
   const [lang, setLang] = useState<Lang>("ko");
   const tr = (k: string) => DICT[lang][k] ?? k;
 
-  useEffect(() => { fetch("/api/public/creators").then((r) => r.json()).then((j) => setRows(j.creators ?? [])).catch(() => setRows([])); }, []);
+  useEffect(() => { fetch("/api/public/creators").then((r) => (r.ok ? r.json() : Promise.reject(r.status))).then((j) => setRows(j.creators ?? [])).catch(() => setFailed(true)); }, []);
   useEffect(() => {
     try { const t = localStorage.getItem("creatoros.theme"); if (t) { setTheme(t); document.documentElement.setAttribute("data-theme", t); } } catch { }
     try { const l = localStorage.getItem("creatoros.lang"); if (l === "ja" || l === "ko") setLang(l); } catch { }
@@ -104,10 +105,10 @@ export default function PublicCreators() {
             style={inp} />
           <select value={cat} onChange={(e) => setCat(e.target.value)} style={inp}><option value="">{tr("allCat")}</option>{cats.map((c) => <option key={c} value={c}>{c}</option>)}</select>
           <select value={sort} onChange={(e) => setSort(e.target.value as typeof sort)} style={inp}><option value="code">{tr("byCode")}</option><option value="followers">{tr("byFol")}</option><option value="name">{tr("byName")}</option></select>
-          <span style={{ alignSelf: "center", color: "var(--faint)", fontSize: 12.5, marginLeft: "auto" }}>{list.length}{tr("people")}</span>
+          <span style={{ alignSelf: "center", color: "var(--faint)", fontSize: 12.5, marginLeft: "auto" }}>{failed ? null : <>{list.length}{tr("people")}</>}</span>
         </div>
 
-        {rows === null ? <div style={ph}>{tr("loading")}</div> : !list.length ? <div style={ph}>{tr("noCreator")}</div> : (
+        {failed ? <div style={ph}>{tr("loadFail")}</div> : rows === null ? <div style={ph}>{tr("loading")}</div> : !list.length ? <div style={ph}>{tr("noCreator")}</div> : (
           <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill,minmax(260px,1fr))", gap: 14 }}>
             {list.map((c) => (
               <button key={c.name} onClick={() => setOpen(c)} style={card}>

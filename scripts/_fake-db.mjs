@@ -16,7 +16,8 @@ export function fakeDb(tables, opts = {}) {
       if (st.op === "select") {
         const alias = [...st.cols.matchAll(/(\w+):(\w+)->>(\w+)/g)]; // "until:account_raw->>until" 처럼 원본(jsonb) 안의 값 1개만 꺼내 읽기
         let out = hit().map((r) => ({ ...r, ...Object.fromEntries(alias.map(([, name, col, key]) => [name, r[col]?.[key] ?? null])) }));
-        for (const [k, asc] of [...st.order].reverse()) out.sort((a, b) => (a[k] < b[k] ? -1 : a[k] > b[k] ? 1 : 0) * (asc ? 1 : -1));
+        for (const [k, asc, nullsFirst] of [...st.order].reverse()) out.sort((a, b) => (a[k] == null || b[k] == null ? ((a[k] == null) - (b[k] == null)) * (nullsFirst ? -1 : 1) : (a[k] < b[k] ? -1 : a[k] > b[k] ? 1 : 0) * (asc ? 1 : -1)));
+        if (st.range && !st.order.length && out.length) { const k = (calls.length * 37) % out.length; out = [...out.slice(k), ...out.slice(0, k)]; } // 실제 DB처럼, 순서를 정하지 않고 나눠 읽으면 요청마다 줄 순서가 달라짐
         out = st.range ? out.slice(st.range[0], st.range[1] + 1) : out.slice(0, st.lim ?? 1000);
         return { data: st.single ? out[0] ?? null : out, error: null };
       }
@@ -37,13 +38,13 @@ export function fakeDb(tables, opts = {}) {
     const q = {
       select(c = "*") { st.cols = c; if (st.op !== "select") st.ret = true; return q; }, update(v) { st.op = "update"; st.val = v; return q; }, insert(v) { st.op = "insert"; st.val = v; return q; },
       upsert(v, o = {}) { st.op = "upsert"; st.val = v; st.conflict = o.onConflict; st.ignore = o.ignoreDuplicates; return q; },
-      eq(k, v) { st.filters.push((r) => r[k] === v); return q; }, neq(k, v) { st.filters.push((r) => r[k] !== v); return q; },
+      eq(k, v) { st.filters.push((r) => r[k] === v); return q; }, neq(k, v) { st.filters.push((r) => r[k] != null && r[k] !== v); return q; }, // 실제 DB처럼 빈 값은 「같지 않음」에도 걸리지 않음
       in(k, v) { st.filters.push((r) => v.includes(r[k])); return q; }, is(k, v) { st.filters.push((r) => (r[k] ?? null) === v); return q; },
       not(k, _o, v) { st.filters.push((r) => (r[k] ?? null) !== v); return q; },
       gte(k, v) { st.filters.push((r) => r[k] != null && r[k] >= v); return q; }, lte(k, v) { st.filters.push((r) => r[k] != null && r[k] <= v); return q; },
       lt(k, v) { st.filters.push((r) => r[k] != null && r[k] < v); return q; }, gt(k, v) { st.filters.push((r) => r[k] != null && r[k] > v); return q; },
       or() { st.filters.push((r) => ["d7", "d30"].includes(r.milestone) || r.is_late === true); return q; }, // 수집 코드가 쓰는 조건 1가지만
-      order(k, o = {}) { st.order.push([k, o.ascending !== false]); return q; }, limit(n) { st.lim = n; return q; }, range(a, b) { st.range = [a, b]; return q; },
+      order(k, o = {}) { st.order.push([k, o.ascending !== false, o.nullsFirst ?? o.ascending === false]); return q; }, limit(n) { st.lim = n; return q; }, range(a, b) { st.range = [a, b]; return q; },
       maybeSingle() { st.single = true; return q; }, single() { st.single = true; return q; },
       then(ok, no) { return Promise.resolve().then(run).then(ok, no); },
     };
