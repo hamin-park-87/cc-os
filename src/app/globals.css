@@ -107,7 +107,7 @@
   .content{padding:26px; max-width:1180px; width:100%; margin:0 auto}
 
   /* subtabs */
-  .subtabs{display:flex; gap:4px; border-bottom:1px solid var(--border); margin-bottom:22px; overflow-x:auto}
+  .subtabs{display:flex; gap:4px; border-bottom:1px solid var(--border); margin-bottom:22px; overflow-x:auto; overflow-y:hidden}
   .subtabs button{
     border:0; background:none; padding:10px 14px; font-size:13.5px; font-weight:600; color:var(--muted);
     border-bottom:2px solid transparent; margin-bottom:-1px; white-space:nowrap;
@@ -680,9 +680,17 @@
   .ins-card .h{display:flex; gap:8px; align-items:baseline; font-size:14px} .ins-card .ins-title{min-width:0}
   .ins-card dl{display:grid; grid-template-columns:1fr 1fr; gap:6px 14px; margin:10px 0 0; font-size:12.5px}
   .ins-card dl>div{display:flex; justify-content:space-between; gap:6px; min-width:0} .ins-card dt{color:var(--muted)} .ins-card dd{margin:0; text-align:right}
+  /* 월별 이력 (요청서 ⑩-B-1): 첫 열(CC·월)은 옆으로 넘겨도 그대로 */
+  .mon{border-collapse:separate; border-spacing:0} .mon th,.mon td{vertical-align:top} .mon th small,.mon .mon-name small{display:block; font-size:11px; font-weight:500; color:var(--muted); margin-top:2px}
+  .mon td small{font-size:11.5px} .mon-sub{display:flex; justify-content:flex-end; align-items:center; gap:5px; margin-top:3px; font-size:11px; font-family:var(--body); letter-spacing:0; color:var(--muted)}
+  .mon .mon-name{position:sticky; left:0; z-index:1; background:var(--surface); box-shadow:1px 0 0 var(--border); white-space:normal; word-break:keep-all; min-width:104px}
+  .mon .mon-now{background:var(--surface-2)} .mon tr.on td{background:linear-gradient(var(--accent-weak),var(--accent-weak)),var(--surface)} /* 첫 열은 옆으로 넘긴 숫자 위에 놓이므로 비치지 않게 */
+  .mon-head{display:flex; justify-content:space-between; align-items:center; gap:10px; margin-bottom:10px} .mon-head h2{font-size:16px}
+  .mon-detail{margin-top:18px; scroll-margin-top:84px} .mon-top{margin:0; padding-left:20px} .mon-top li{margin-bottom:10px}
   @media (max-width:860px){
     .ins-pc{display:none} .ins-cards{display:grid; gap:10px} .ins-sortbar{display:flex; margin-bottom:10px} .ins-sortbar select{flex:1; font:inherit; padding:8px; border-radius:9px; border:1px solid var(--border-strong); background:var(--surface); color:var(--ink)}
     .ins-half{grid-template-columns:1fr} .ins-month{grid-template-columns:1fr 1fr} .ins-seg button{min-height:40px}
+    .mon .mon-name{width:112px; min-width:112px; max-width:112px; overflow-wrap:anywhere} .mon-box{scroll-snap-type:x proximity; scroll-padding-left:112px} .mon th{scroll-snap-align:start}
   }
 
   /* CC 평가 스코어카드 (작업 C) */

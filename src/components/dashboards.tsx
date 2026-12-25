@@ -31,6 +31,7 @@ import { OrientCard, orientText } from "./OrientCard";
 import { CreatorContractCard, BrandContractCard, ContractStatePill } from "./ContractCard";
 import type { ContractAlert } from "@/lib/contractRegistry/types";
 import { CreatorStateBadge } from "./CreatorStateBadge";
+import { igIssue } from "@/lib/ig/issue";
 import { creatorStateKey, isContractEnded, inContractMonth, isHiddenCreator, hideReason, splitCreators, planCopyLastMonth, canCreateCard, cardShortfall, noNewWorkReason } from "@/lib/creatorState";
 import { HiddenToggle, hiddenSuffix } from "./HiddenToggle";
 import { BrandSelect, splitBrands } from "./BrandSelect";
@@ -164,7 +165,7 @@ export function AdminView({ pane, d, month, email, onNav, contractAlerts }: { pa
   const dNM: Bundle = { ...d, creators: d.creators.filter((c) => c.category !== "media") };
   if (pane === "a-matrix") {
     const active = dNM.creators.filter((c) => creatorStateKey(c) === "active").length; // 계약중만 (종료·휴면·준비·보류 제외)
-    const issues = d.creators.filter((c) => c.ig?.status === "expired" || c.ig?.status === "revoked").length;
+    const issues = d.creators.filter((c) => igIssue(c)).length; // 리스크 목록과 같은 기준
     const asg = d.assignments.filter((a) => a.yearMonth === month);
     const totQ = asg.reduce((s, a) => s + a.quota, 0);
     const totDone = asg.reduce((s, a) => s + d.contents.filter((c) => c.brandId === a.brandId && c.creatorName === a.creatorId && c.status === "uploaded" && monthOf(c) === month).length, 0);
@@ -2859,11 +2860,12 @@ export function computeRisks(d: Bundle): RiskItem[] {
   const todayMonth = now.toISOString().slice(0, 7);
   const daysUntil = (ds?: string | null) => ds ? Math.round((new Date(ds).getTime() - now.getTime()) / 86400000) : null;
   const risks: RiskItem[] = [];
-  // 1) Instagram 연동 이슈
+  // 1) Instagram 연동 이슈 — 대시보드 「연동 이슈」 숫자와 같은 기준 (lib/ig/issue.ts)
   for (const c of d.creators) {
-    if (c.ig?.status === "expired" || c.ig?.status === "revoked")
-      risks.push({ level: "critical", t: `${withCode(c.name)} — ${T("Instagram 연동")} ${c.ig.status === "expired" ? T("만료") : T("해지")}`, s: T("자동 수집 중단. 재연동 요청 필요.") });
-    else { const du = daysUntil(c.ig?.expiresAt); if (du != null && du <= 14) risks.push({ level: du < 0 ? "critical" : "warning", t: `${withCode(c.name)} — IG ${T("토큰")} ${du < 0 ? T("만료 경과") : `${T("만료")} D-${du}`}`, s: T("연동 갱신이 필요합니다.") }); }
+    const issue = igIssue(c), du = daysUntil(c.ig?.expiresAt), who = `${withCode(c.name)} — ${T("Instagram 연동")}`;
+    if (issue === "lost") risks.push({ level: "critical", t: `${who} ${T("끊김")}`, s: T("자동 수집 중단. 재연동 요청 필요.") });
+    if (issue === "expiring") risks.push({ level: du != null && du < 0 ? "critical" : "warning", t: `${who} ${du != null && du < 0 ? T("만료 경과") : `${T("만료")}${du == null ? "" : ` D-${du}`}`}`, s: T("연동 갱신이 필요합니다.") });
+    if (issue === "failing") risks.push({ level: "warning", t: `${who} ${T("일시 오류")} ${c.ig?.failCount}${T("일째")}`, s: T("연동 상태 화면에서 마지막 오류를 확인해 주세요.") });
   }
   // 2) 크리에이터 계약 종료 임박 (D-30)
   for (const c of d.creators) { const du = daysUntil(c.contractEnd); if (du != null && du <= 30) risks.push({ level: du < 0 ? "critical" : "warning", t: `${withCode(c.name)} — ${T("계약")} ${du < 0 ? T("만료됨") : T("종료 임박")} (${c.contractEnd})`, s: du < 0 ? T("재계약 또는 정리 확인 필요.") : `D-${du}. ${T("재계약 검토 권장.")}` }); }

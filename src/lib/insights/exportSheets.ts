@@ -3,7 +3,7 @@
 import { addDays, diffDays, followerPoints, pointAt, zeroRuns } from "@/lib/ig/rules";
 import { TX } from "@/lib/i18n";
 import { dedupePosts, isPr, postStats, type RawCreator, type RawPost } from "./calc";
-import type { Closing } from "./closing";
+import type { Closing } from "./closingRow";
 import { accuracy, estimateFollowers } from "./estimate";
 
 export type Cell = string | number | null;
@@ -15,7 +15,7 @@ export type ExportInput = {
 };
 const INT = "#,##0", PCT = '0.00"%"', DEC = "0.0";
 const COMPANY = "의뢰사", MASK = "○○";
-const HIDE = { few: "비교할 기록 부족 → 추정 숨김", error: "오차 2% 초과 → 추정 숨김", swapped: "팔로우·언팔로우 뒤바뀜 의심 → 추정 숨김" };
+const HIDE = { few: "비교할 기록 부족 → 추정 숨김", error: "평균 오차나 첫 기록까지 오차 2% 초과 → 추정 숨김", swapped: "팔로우·언팔로우 뒤바뀜 의심 → 추정 숨김" };
 
 /** 의뢰사·브랜드 이름을 가림 (긴 이름부터, 대소문자·전각 구분 없이) */
 export function maskNames(text: string, names: string[]): string {
@@ -28,6 +28,7 @@ export function buildSheets(o: ExportInput): Sheet[] {
   const t = (s: string) => (o.lang === "ja" ? TX[s] ?? s : s), col = (header: string, width = 12, fmt?: string) => ({ header: t(header), width, fmt });
   const label = (r: RawCreator) => `${r.code ? r.code + " " : ""}${r.name}${r.contractState === "ended" ? ` (${t("종료")})` : ""}`;
   const title = (s: string, pr: boolean) => (o.includeClients ? s : pr ? t("PR 게시물") : maskNames(s, o.hideNames ?? []));
+  const sponsors = (p: RawPost) => [...new Set((p.cards ?? [p]).flatMap((c) => o.clientOf?.get(c.id) ?? c.brand ?? []))].join(", ") || null; // 한 게시물에 PR 카드가 여러 장이면 모두
   const basis: Cell[][] = [];
   const summary: Cell[][] = [], trend: Cell[][] = [], posts: Cell[][] = [];
   for (const r of o.raws) {
@@ -45,11 +46,11 @@ export function buildSheets(o: ExportInput): Sheet[] {
     }
     for (const p of list) {
       const s = postStats([p]), pr = isPr(p);
-      posts.push([p.day, label(r), title(p.title, pr), pr ? "PR" : t("일반"), ...(o.includeClients ? [pr ? o.clientOf?.get(p.id) ?? p.brand ?? null : null] : []), p.permalink, p.m.reach ?? null, p.m.views ?? null, p.m.likes ?? null, p.m.comments ?? null, p.m.saved ?? null, p.m.shares ?? null, s.saveRate, s.shareRate, p.m.avg_watch_time ?? null, p.m.skip_rate ?? null, p.m.captured_at?.slice(0, 10) ?? null]);
+      posts.push([p.day, label(r), title(p.title, pr), pr ? "PR" : t("일반"), ...(o.includeClients ? [pr ? sponsors(p) : null] : []), p.permalink, p.m.reach ?? null, p.m.views ?? null, p.m.likes ?? null, p.m.comments ?? null, p.m.saved ?? null, p.m.shares ?? null, s.saveRate, s.shareRate, p.m.avg_watch_time ?? null, p.m.skip_rate ?? null, p.m.captured_at?.slice(0, 10) ?? null]);
     }
     const runs = zeroRuns(r.daily).filter(([a, b]) => a <= end && b >= o.from);
     basis.push([label(r), `${t("첫 실제 팔로워 기록")}: ${followerPoints(r.followers)[0]?.date ?? t("없음")} / ${t("추정한 날")}: ${nEst} / ${t("기록이 없는 날")}: ${none}`]);
-    if (acc.maxErr != null) basis.push([label(r), `${t("추정 정확도")}: ${t("최대 오차")} ${acc.maxErr}% (${acc.from}~${acc.to}, ${acc.compared}${t("일")})`]);
+    if (acc.avgErr != null) basis.push([label(r), `${t("추정 정확도")}: ${t("평균 오차")} ${acc.avgErr}% / ${t("첫 기록까지 오차")} ${acc.firstErr}% (${acc.from}~${acc.to}, ${acc.compared}${t("일")})`]);
     if (acc.hide) basis.push([label(r), t(HIDE[acc.hide])]);
     for (const [a, b] of runs) basis.push([label(r), `${t("확인 필요")}: ${a}~${b} · ${t("모든 값이 0인 날이 7일 이상 이어져 계산에서 뺐어요.")}`]);
     if (!r.connected) basis.push([label(r), t("인스타 연동이 끊겨 있음. 연동돼 있던 동안 받은 값만 들어 있음")]);
@@ -62,7 +63,7 @@ export function buildSheets(o: ExportInput): Sheet[] {
   const notes = [
     ["기간", `${o.from} ~ ${o.to}`], ["만든 날", o.today],
     ["팔로워", "「실제」는 그날 인스타에서 받은 값이에요. 「추정」은 실제 기록에서 그날의 팔로우 수와 언팔로우 수의 차이를 하루씩 거꾸로 뺀 값이라 실제와 다를 수 있어요."],
-    ["추정하지 않는 경우", "일별 지표가 빠진 날보다 앞의 날짜, 그리고 실제 기록과 비교해 오차가 2%를 넘는 CC는 추정하지 않아요."],
+    ["추정하지 않는 경우", "일별 지표가 빠진 날보다 앞의 날짜, 그리고 실제 기록과 비교한 평균 오차나 첫 기록까지 오차가 2%를 넘는 CC는 추정하지 않아요. 첫 기록까지 오차는 가장 최근 기록에서 첫 실제 기록까지 거꾸로 계산했을 때의 차이예요."],
     ["기간 증감", "실제 기록끼리만 비교해요. 시작일 전날의 기록이 없으면 기간 안의 가장 이른 실제 기록과 비교하고, 그 날짜를 「증감 비교일」에 적었어요."],
     ["도달 중앙값", "게시물별 도달을 순서대로 놓았을 때 가운데 값이에요."], ["저장률·공유율", "저장(공유) 합계 ÷ 도달 합계. 도달이 없는 게시물은 빼고 계산해요."], ["평균 시청 시간", "조회수로 가중 평균한 값이에요 (초)."],
     ["게시물 지표", "「지표를 잰 날」까지 쌓인 값이에요. 오래된 게시물일수록 더 오래 쌓였어요."], ["여성 비율", "성별이 확인된 팔로워 기준이에요. 과거 시점의 값은 인스타가 주지 않아요."],

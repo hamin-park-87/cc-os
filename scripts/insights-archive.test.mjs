@@ -91,10 +91,14 @@ test("값이 없는 날은 0으로 채우지 않고 따로 적어 두고, 다음
   asked.length = 0; await A.runArchive(db, far()); assert.equal(asked.length, 0);
 });
 
-test("CC마다 나눠서 진행: 한 명이 시간을 다 쓰지 않음. 한 명이 끊겨도 나머지는 계속", async () => {
-  const { asked } = ig(); const db = fakeDb(tables([acct(CC), acct(CC2)], [cr(CC), cr(CC2)]));
+test("CC마다 나눠서 진행: 한 명이 시간을 다 쓰지 않음. 한 명이 끊겨도 나머지는 계속", async (t) => {
+  // 시계를 멈추고, 인스타를 한 번 부를 때마다 10밀리초씩만 가게 함 → 컴퓨터가 빠르든 느리든 같은 결과
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  const { asked } = ig({ over: () => { t.mock.timers.tick(10); return null; } }); const db = fakeDb(tables([acct(CC), acct(CC2)], [cr(CC), cr(CC2)]));
   await A.runArchive(db, far(), 25); // 한 번에 아주 조금씩
-  const order = asked.map((x) => x[0]); assert.ok(order.indexOf("tok-" + CC2) < order.lastIndexOf("tok-" + CC));
+  const order = asked.map((x) => x[0]), turns = order.filter((x, i) => x !== order[i - 1]).length;
+  assert.ok(turns > 20, `차례가 ${turns}번뿐`); // 두 명이 번갈아 받음 (한 명이 다 받은 뒤 다음으로 가면 2번)
+  assert.deepEqual([dates(db), dates(db, CC2)], [span(SINCE, ago(3)), span(SINCE, ago(3))]);
   ig({ over: ({ tok }) => (tok === "tok-" + CC ? { error: { code: 190, message: "expired" } } : null) });
   const db2 = fakeDb(tables([acct(CC), acct(CC2)], [cr(CC), cr(CC2)])); await A.runArchive(db2, far());
   assert.equal(db2.tables.ig_accounts[0].status, "disconnected"); assert.equal(dates(db2, CC2).length, span(SINCE, ago(3)).length); assert.equal(dates(db2, CC).length, 0);

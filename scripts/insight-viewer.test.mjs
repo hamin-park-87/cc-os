@@ -25,7 +25,8 @@ const ALLOWED = new Set(`creators id code name handle followers status dormant c
   sheets title description fileUrl doc body attachments url version savedAt savedBy error
   data rows period key start end days base prevStart prevEnd connected basis now prev posts reachMedian saveRate shareRate engRate skipRate followersAt followersFrom change changePct
   date follows unfollows pr month monthPrev monthKey nonFollowerPct engaged linkTaps brand thumb day elapsed own brands audience female unknown ages countries cities regions timeframe summary k pct median best avg stories postedAt insufficient profile_visits tap_forward tap_back tap_exit swipe_forward
-  est estHide stored check viewsDays reachDays`.split(/\s+/));
+  est estHide stored check viewsDays reachDays prevEst
+  monthly months state followersEst changeEst top noLink`.split(/\s+/));
 
 let T, db, uploads;
 function reset(opts = {}) {
@@ -41,6 +42,7 @@ function reset(opts = {}) {
     ig_accounts: [S({ creator_id: CC, status: "active" })],
     creator_account_snapshots: Array.from({ length: 40 }, (_, i) => S({ creator_id: CC, date: new Date(Date.now() - i * 864e5).toISOString().slice(0, 10), followers: 1200 - i })),
     creator_daily_metrics: [], audience_snapshots: [S({ creator_id: CC, date: "2026-12-01", female_pct: 80, ages: [["18-24", 60]], raw: null })],
+    creator_month_closings: [S({ creator_id: CC, month: "2026-11", followers_start: 1000, followers_end: 1100, followers_end_date: "2026-11-30", followers_change: 100, posts: 3, views: 900, views_days: 30, reach: 500, reach_days: 30, follows: 150, unfollows: 50, save_rate: "1.20", share_rate: null, top_posts: [{ title: "마감 글", permalink: "https://www.instagram.com/reel/T/", day: "2026-11-02", pr: false, reach: 40, views: 90, ...SECRET }], needs_check: false, retro: true })],
     ig_story_metrics: [{ creator_id: CC, story_id: "s1", posted_at: "2026-12-20T00:00:00Z", insufficient: false, views: 9 }],
     contents: [S({ id: uid(20), creator_id: CC, brand_id: "b1", kind: "pr", status: "uploaded", product: "게시물", published_at: new Date(Date.now() - 3 * 864e5).toISOString(), permalink: "https://www.instagram.com/reel/A/", caption: "캡션", client: null }),
       S({ id: uid(21), creator_id: CC, brand_id: null, kind: "own", status: "canceled", product: "합쳐진 투고" }), S({ id: uid(22), creator_id: CC2, brand_id: "b2", kind: "pr", status: "uploaded", product: "남의 게시물" })],
@@ -63,6 +65,7 @@ const fbUrl = (id = CC, m = M) => `/api/feedback?creatorId=${id}&month=${m}`;
 const CALLS = {
   "인사이트 CC별": (w) => insights.GET(req(w, `/api/insights?view=creator&creatorId=${CC}&period=7d`)), "인사이트 전체 비교": (w) => insights.GET(req(w, "/api/insights?view=compare&period=30d")),
   "인사이트 전체 기간": (w) => insights.GET(req(w, `/api/insights?view=creator&creatorId=${CC}&period=all`)), "인사이트 전체 기간 비교": (w) => insights.GET(req(w, "/api/insights?view=compare&period=all")),
+  "인사이트 월별 이력": (w) => insights.GET(req(w, "/api/insights?view=monthly")),
   "CC 목록": (w) => creators.GET(req(w, "/api/insight-viewer/creators")), "게시물": (w) => contents.GET(req(w, `/api/insight-viewer/contents?creatorId=${CC}`)),
   "오리엔시트": (w) => orient.GET(req(w, `/api/insight-viewer/orient?creatorId=${CC}&month=${M}`)), "피드백 읽기": (w) => feedback.GET(req(w, fbUrl())),
   "이미지 업로드": (w) => image.POST(req(w, "/api/feedback/image", form())), "피드백 저장": (w) => feedback.POST(req(w, "/api/feedback", sv())), "피드백 충돌": (w) => feedback.POST(req(w, "/api/feedback", sv({ version: null }))),
@@ -88,6 +91,17 @@ test("추정 정확도 표와 계약 시작일은 운영진에게만", async () 
   const a = await get("admin", "view=accuracy"); assert.equal(a.status, 200); assert.deepEqual(a.json.accuracy.map((x) => x.id).sort(), [CC, CC2, CC_END, uid(4)]); // 활성 상태인 계정 전부 (화면에서 CC만 골라 보여 줌)
   const one = "view=creator&period=all&creatorId=" + CC;
   assert.ok((await get("admin", one)).json.data.contractStart); assert.equal("contractStart" in (await get("viewer", one)).json.data, false);
+});
+test("월별 이력: 운영진과 열람자에게 같은 표. 계약 시작일은 아무에게도 보내지 않고 읽지도 않음. 권한이 없으면 403", async () => {
+  const get = async (w) => { const r = await insights.GET(req(w, "/api/insights?view=monthly")); return { status: r.status, json: await r.json() }; };
+  for (const who of ["cc", "brand", "ah", "offViewer", "offAdmin"]) assert.equal((await get(who)).status, 403, who);
+  db.calls.length = 0; const v = await get("viewer"), reads = db.calls.map((c) => c.cols).join(" "), a = await get("admin");
+  assert.equal(v.status, 200); assert.deepEqual(v.json, a.json); assertClean("월별 이력", v.json); assert.doesNotMatch(JSON.stringify(v.json), /contractStart|contract_date|CANARY/); assert.doesNotMatch(reads, /contract_date/);
+  const { months, rows } = v.json.monthly, row = rows.find((r) => r.id === CC), nov = row.months.find((m) => m.month === "2026-11");
+  assert.equal(months[0], "2026-06"); assert.deepEqual([nov.state, nov.change, nov.changePct, nov.views, nov.saveRate, nov.top], ["closed", 100, 10, 900, 1.2, [{ title: "마감 글", permalink: "https://www.instagram.com/reel/T/", day: "2026-11-02", pr: false, reach: 40, views: 90 }]]);
+  assert.equal(rows.find((r) => r.id === CC_END).months.at(-1).state, "ended"); assert.deepEqual([row.noLink, rows.find((r) => r.id === CC2).noLink], [undefined, true]);
+  reset({ missingTables: ["creator_month_closings"] }); const b = await get("viewer"); assert.equal(b.status, 200); assert.equal(b.json.monthly.rows[0].months.find((m) => m.month === "2026-11").state, "open"); // SQL 실행 전에도 열림
+  reset({ fail: { "creator_month_closings.select": "canary timeout" } }); const f = await get("viewer"); assert.equal(f.status, 500); assert.deepEqual(Object.keys(f.json), ["error"]); assertClean("월별 이력 오류", f.json); // 잠깐 못 읽은 것이면 마감된 달을 「마감 전」으로 보여 주지 않고 오류로 알림
 });
 test("금액·개인정보: 검사 자체가 동작함 (일부러 넣으면 걸림)", () => {
   assert.throws(() => assertClean("x", { creators: [{ id: "1", fee: 0 }] }), /허용 목록/);
