@@ -10,20 +10,20 @@ import { isMergedOwn } from "@/lib/ig/rules";
 type Row = Record<string, any>;
 
 // Supabase는 요청당 기본 1000행만 반환 → 전체를 페이지네이션으로 수집(누락 방지).
-// id 정렬로 페이지 간 안정적 순서 보장.
-async function q(table: string, cols = "*"): Promise<Row[]> {
+// id 정렬로 페이지 간 안정적 순서 보장. failed: 오류로 끝까지 읽지 못함 → 「한 줄도 없음」과 구분
+async function read(table: string, cols: string): Promise<{ rows: Row[]; failed: boolean }> {
   const sb = getSupabase();
   const PAGE = 1000;
-  const out: Row[] = [];
+  const rows: Row[] = [];
   for (let from = 0; ; from += PAGE) {
     const { data, error } = await sb.from(table).select(cols).order("id", { ascending: true }).range(from, from + PAGE - 1);
-    if (error) { console.warn(`[supabase] ${table}:`, error.message); break; }
+    if (error) { console.warn(`[supabase] ${table}:`, error.message); return { rows, failed: true }; }
     const batch = (data ?? []) as Row[];
-    out.push(...batch);
-    if (batch.length < PAGE) break;
+    rows.push(...batch);
+    if (batch.length < PAGE) return { rows, failed: false };
   }
-  return out;
 }
+const q = async (table: string, cols = "*"): Promise<Row[]> => (await read(table, cols)).rows; // 오류가 나면 그때까지 읽은 것만 (없는 표는 빈 목록)
 
 // caption 등 UI 미사용 컬럼 제외로 페이로드 축소, 스냅샷은 최신값 계산에 필요한 컬럼만
 const CONTENT_COLS = "id,brand_id,creator_id,deal_id,client,ig_media_id,permalink,thumbnail_url,product,kind,planned_date,published_at,status,match_source,sched,archived_video_url,video_status,year_month,sample_received,sample_status,sample_courier,sample_tracking";
@@ -101,10 +101,12 @@ function latestByContent(metrics: Row[]): Map<string, Row> {
 }
 // 콘텐츠 목록. PR 카드와 합쳐진 일반 투고는 목록·아카이브·합계 어디에도 나오지 않게 여기서 뺌
 async function qContents(): Promise<Row[]> { return (await q("contents", CONTENT_COLS)).filter((r) => !isMergedOwn(r)); }
-// 지표 스냅샷: 출처(source) 칸이 있으면 함께 — 없으면(SQL 실행 전) 기본 칸만
+// 게시물 지표: 게시물마다 최신값 한 줄만 있는 보기(content_latest_metrics)를 읽음 → 지표 표가 매일 늘어나도 읽는 양은 게시물 수만큼만
+// 보기를 읽지 못하면(SQL 실행 전 등) 지표 표 전체를 읽음. 화면에 나오는 값은 같음. 출처(source) 칸은 있으면 함께 — 없으면 기본 칸만
 async function qSnaps(): Promise<Row[]> {
-  const sb = getSupabase();
-  const probe = await sb.from("content_metric_snapshots").select("source").limit(1);
+  const latest = await read("content_latest_metrics", `${SNAP_COLS},source`);
+  if (!latest.failed) return latest.rows;
+  const probe = await getSupabase().from("content_metric_snapshots").select("source").limit(1);
   return q("content_metric_snapshots", probe.error ? SNAP_COLS : `${SNAP_COLS},source`);
 }
 
