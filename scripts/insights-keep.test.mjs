@@ -85,15 +85,16 @@ test("월 마감: 계약 종료일 뒤의 게시물·팔로워는 넣지 않음"
   const c = buildClosing(raw({ contractState: "ended", contractEndedOn: "2026-11-15", posts: [p("2026-11-15", 1), p("2026-11-16", 2)], followers: [{ date: "2026-11-15", followers: 10 }, { date: "2026-11-30", followers: 99 }] }), "2026-11", [], true);
   assert.deepEqual([c.posts, c.followers_end], [1, 10]);
 });
-test("월 마감 시점: 지난달은 계정 성과를 받은 뒤, 소급은 과거분을 다 받은 뒤. 끊긴 CC는 기다렸다가 있는 값으로", () => {
-  const c = (o) => ({ linked: true, hasMonth: false, archived: false, ...o });
+// 시점 규칙은 요청서 ⑩-A-2에서 바뀜 (월간 값만 있으면 바로 → 모든 값이 확정된 뒤). 자세한 표는 insights-closing.test.mjs
+test("월 마감 시점: 지난달은 값이 모두 확정된 뒤, 소급은 과거분을 다 받은 뒤. 끊긴 CC는 기다렸다가 있는 값으로", () => {
+  const c = (o) => ({ linked: true, connected: true, archived: false, complete: false, ...o });
   assert.equal(monthEnd("2026-12"), "2026-12-31");
-  assert.equal(closingReady("2026-12", "2027-01-01", c({ hasMonth: true })), true); assert.equal(closingReady("2026-12", "2027-01-01", c()), false); assert.equal(closingReady("2026-12", "2027-01-20", c()), true);
-  assert.equal(closingReady("2026-07", "2027-01-05", c({ hasMonth: true })), false); assert.equal(closingReady("2026-07", "2027-01-05", c({ archived: true })), true); assert.equal(closingReady("2026-07", "2027-01-31", c()), true);
+  assert.equal(closingReady("2026-12", "2027-01-03", c({ complete: true })), true); assert.equal(closingReady("2026-12", "2027-01-03", c()), false); assert.equal(closingReady("2026-12", "2027-01-20", c({ connected: false })), true);
+  assert.equal(closingReady("2026-07", "2027-01-05", c({ complete: true })), false); assert.equal(closingReady("2026-07", "2027-01-05", c({ archived: true })), true); assert.equal(closingReady("2026-07", "2027-01-31", c({ connected: false })), true);
 });
 test("월 마감: 다시 실행해도 처음 저장한 값 그대로 (지표가 바뀌어도)", async () => {
   const contents = [{ id: uid(5), creator_id: CC, kind: "own", status: "uploaded", product: "글", published_at: "2026-11-05" }];
-  const db = fakeDb({ creators: [{ id: CC, name: "a", status: "active", contract_state: "active" }], ig_accounts: [{ creator_id: CC, status: "active", archive_done: true }], brands: [], contents, content_metric_snapshots: [{ id: "1", content_id: uid(5), captured_at: "2026-12-01T00:00:00Z", reach: 100, saved: 10 }],
+  const db = fakeDb({ creators: [{ id: CC, name: "a", status: "active", contract_state: "active" }], ig_accounts: [{ creator_id: CC, status: "active", archive_done: true, archive_empty: Array.from({ length: 30 }, (_, i) => addDays("2026-11-01", i)) }], brands: [], contents, content_metric_snapshots: [{ id: "1", content_id: uid(5), captured_at: "2026-12-01T00:00:00Z", reach: 100, saved: 10 }],
     creator_account_snapshots: [], creator_daily_metrics: [], audience_snapshots: [], ig_story_metrics: [], creator_month_closings: [] });
   const r = await runClosings(db, "2026-12-24"); assert.equal(r.saved, 1); // 6~10월은 저장할 내용이 없음
   const first = structuredClone(db.tables.creator_month_closings); assert.deepEqual([first[0].month, first[0].posts, first[0].save_rate, first[0].retro], ["2026-11", 1, 10, true]);

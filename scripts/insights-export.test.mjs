@@ -50,6 +50,13 @@ test("파일: 시트 5개, 실제/추정 구분, 계약 종료 표시, 종료일
   const h = f["월별"][0], m = f["월별"][1]; assert.equal(m[h.indexOf("시작 팔로워 (실제)")] ?? null, null); assert.equal(m[h.indexOf("시작 팔로워 (추정)")], 1116); assert.equal(m[h.indexOf("소급")], "소급");
   const p = f["게시물"]; assert.equal(p[1][p[0].indexOf("지표를 잰 날")], "2026-12-20"); assert.equal(p[2][p[0].indexOf("도달")] ?? null, null); // 없는 값은 0이 아니라 빈칸
 });
+test("월별: 조회수·도달이 며칠치인지와 팔로우·언팔로우를 넣고 기준 시트에 설명. SQL 실행 전이면 그 칸만 비고 파일은 그대로 받음", async () => {
+  const names = ["도달", "도달 집계 일수", "조회수", "조회수 집계 일수", "반응한 계정 수", "팔로우", "언팔로우"], row = async () => { const f = await read(await post("admin")), [h, m] = f["월별"]; return { v: names.map((k) => m[h.indexOf(k)] ?? null), notes: JSON.stringify(f["기준"]) }; };
+  Object.assign(T.creator_month_closings[0], { views: 3100, views_days: 31, reach: 500, reach_days: 30, accounts_engaged: 40, follows: 186, unfollows: 62 });
+  const a = await row(); assert.deepEqual(a.v, [500, 30, 3100, 31, 40, 186, 62]); for (const s of ["31일인 달", "하루라도 값이 없으면", "#PR"]) assert.ok(a.notes.includes(s), s);
+  reset({ missing: { creator_month_closings: ["views_days", "reach_days", "follows", "unfollows"] } }); Object.assign(T.creator_month_closings[0], { views: 3100, reach: 500 });
+  assert.deepEqual((await row()).v, [500, null, 3100, null, null, null, null]);
+});
 test("금액·개인정보: 파일 전체에 하나도 없음 (의뢰사 이름을 넣어도)", async () => {
   for (const includeClients of [false, true]) { const text = JSON.stringify(await read(await post("admin", { includeClients }))); assert.doesNotMatch(text, /canary|98700\d\d/i); assert.doesNotMatch(text, /보수|계약 금액|계좌|연락처|본명/); }
   const reads = db.calls.filter((c) => c.op === "select" && !["profiles", "audience_snapshots"].includes(c.t));

@@ -1,10 +1,10 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { ARCHIVE_COLS, CONNECTED, collectDay, jstToday, patchAcct, prevMonth, utcToday, writeMetrics, type Acct } from "./collect";
+import { ARCHIVE_COLS, CONNECTED, collectDay, jstToday, patchAcct, prevMonth, saveMonth, utcToday, writeMetrics, type Acct } from "./collect";
 import { classifyError, errText, recordFailure } from "./health";
 import { runClosings } from "@/lib/insights/closing";
 import { runThumbs } from "./thumbs";
-import { fetchAccountMonth, fetchMediaMetrics, listMedia, type MediaItem } from "./insights";
-import { addDays, archiveScope, ARCHIVE_SOURCE, diffDays, isoTime, isSettled, scrubTokens, zeroRuns, type ArchiveScope } from "./rules";
+import { fetchMediaMetrics, listMedia, type MediaItem } from "./insights";
+import { addDays, archiveScope, ARCHIVE_SOURCE, diffDays, isoTime, isSettled, jstDay, monthEnd, scrubTokens, zeroRuns, type ArchiveScope } from "./rules";
 
 // 과거 데이터 채우기 (요청서 ⑨-1): 2026-06-01(계약일이 더 빠르면 계약일)부터. 매일 수집이 끝난 뒤 따로 도는 자동 작업.
 // - 있는 값은 건드리지 않고 없는 것만 받음 → 언제 멈춰도 다음 날 이어짐
@@ -51,34 +51,40 @@ export function missingDays(s: ArchiveScope, rows: { date?: unknown; captured_at
   return Array.from({ length: Math.max(0, diffDays(s.since, s.lastDay) + 1) }, (_, i) => addDays(s.lastDay, -i)).filter((d) => !have.has(d));
 }
 
-// ── 월간 성과: 없는 달만 ──
-/** 받아야 할 달. 시작일이 달 중간이면 그 달은 뺌. 계약 중이면 지난달은 매일 수집이 받으므로 뺌 */
+// ── 월간 성과: 없는 달과, 확정되기 전에 받은 달만 ──
+/** 받을 수 있는 달. 시작일이 달 중간이면 그 달은 뺌. 계약 중이면 지난달은 매일 수집이 받으므로 뺌 */
 export function archiveMonths(s: ArchiveScope, lastMonth: string): { month: string; lastDay?: string }[] {
   const out: { month: string; lastDay?: string }[] = [];
   let first = s.since.slice(0, 7) + "-01";
   if (first < s.since) first = addDays(first, 32).slice(0, 7) + "-01";
   for (; ; first = addDays(first, 32).slice(0, 7) + "-01") {
-    const month = first.slice(0, 7), end = addDays(addDays(first, 32).slice(0, 7) + "-01", -1);
+    const month = first.slice(0, 7), end = monthEnd(month);
     if (s.until ? first > s.until : month >= lastMonth) return out;
     const lastDay = s.until && s.until < end ? s.until : end;
     if (lastDay > s.lastDay) return out; // 아직 확정되지 않은 달
     out.push({ month, ...(lastDay < end ? { lastDay } : {}) });
   }
 }
-const MONTH_KEYS = ["reach", "reach_followers", "reach_non_followers", "views", "accounts_engaged", "total_interactions", "follows", "unfollows", "profile_links_taps"] as const;
-async function haveMonths(admin: SupabaseClient, id: string): Promise<Set<string>> {
-  return new Set((await readAll((a, b) => admin.from("creator_account_snapshots").select("metrics_month").eq("creator_id", id).not("metrics_month", "is", null).order("metrics_month").range(a, b))).map((r) => String(r.metrics_month)));
+/** 아직 받아야 할 달: 없는 달, 확정되기 전에 받은 달(계약이 막 끝난 CC 등), 계약 종료일이 바뀌어 덮는 기간이 달라진 달. old: 이미 저장된 값 */
+async function monthsTodo(admin: SupabaseClient, id: string, s: ArchiveScope): Promise<{ month: string; lastDay?: string; old?: Row }[]> {
+  const last = prevMonth(), cols = "metrics_month, reach, views, accounts_engaged, until:account_raw->>until";
+  const read = (c: string) => readAll((a, b) => admin.from("creator_account_snapshots").select(c).eq("creator_id", id).not("metrics_month", "is", null).order("metrics_month").range(a, b));
+  let timed = true;
+  const rows = await read(cols + ", metrics_captured_at").catch(() => { timed = false; return read(cols); }); // 받은 시각 칸이 없으면(insights_closing_v2.sql 실행 전) 예전처럼 없는 달만
+  const have = new Map(rows.map((r) => [String(r.metrics_month), r]));
+  return archiveMonths(s, last).flatMap((x) => {
+    const old = have.get(x.month), at = old?.metrics_captured_at;
+    // 받은 시각이 없는 예전 달은 확정된 뒤에 소급해서 받은 값
+    const settled = at ? isSettled(x.lastDay ?? monthEnd(x.month), at) : x.month !== last;
+    return old && (!timed || (settled && (old.until ?? undefined) === x.lastDay)) ? [] : [{ ...x, old }];
+  });
 }
 async function fillMonths(admin: SupabaseClient, a: Acct, s: ArchiveScope, deadline: number): Promise<{ added: number; complete: boolean }> {
-  const have = await haveMonths(admin, a.creator_id);
   let added = 0;
-  for (const { month, lastDay } of archiveMonths(s, prevMonth()).filter((m) => !have.has(m.month))) {
+  for (const { month, lastDay, old } of await monthsTodo(admin, a.creator_id, s)) {
     if (Date.now() > deadline) return { added, complete: false };
-    const m = await fetchAccountMonth(a.token, a.ig_user_id ?? "", month, lastDay);
-    const row: Row = { creator_id: a.creator_id, date: `${month}-01`, metrics_month: month, metrics_source: ARCHIVE_SOURCE, account_raw: { ...m.raw, errors: m.errors.map(scrubTokens), ...(lastDay ? { until: lastDay } : {}) } };
-    for (const k of MONTH_KEYS) if (m[k] != null) row[k] = m[k];
-    const { error } = await admin.from("creator_account_snapshots").upsert(row, { onConflict: "creator_id,date" });
-    if (error) throw new Error("DB: " + error.message);
+    const r = await saveMonth(admin, a, month, { lastDay, old, extra: old ? {} : { metrics_source: ARCHIVE_SOURCE } }); // 매일 수집이 받은 달에는 소급 표시를 붙이지 않음 (평가가 쓰던 값이 빠지지 않게)
+    if (r.dbError) throw new Error("DB: " + r.dbError);
     added++;
   }
   return { added, complete: true };
@@ -134,7 +140,8 @@ export type ArchiveResult = { done: boolean; days: number; posts: number; months
 /** CC 1명을 deadline까지. 월간 → 게시물 → 일별(최근 날짜부터) */
 export async function archiveCreator(admin: SupabaseClient, a: Acct, s: ArchiveScope, deadline: number, cache = new Map<string, MediaItem[]>()): Promise<ArchiveResult> {
   const months = await fillMonths(admin, a, s, deadline);
-  const postsDone = !!a.archive_posts_at && !!a.archive_since && a.archive_since <= s.since && (a.archive_until ?? null) === s.until;
+  const postsDone = !!a.archive_posts_at && !!a.archive_since && a.archive_since <= s.since && (a.archive_until ?? null) === s.until
+    && (!s.until || jstDay(a.archive_posts_at)! > s.until); // 계약이 끝난 CC는 종료일이 지난 뒤에 한 번 더 확인 (마지막 날 올린 게시물)
   const posts = postsDone ? { added: 0, complete: true, errors: [] } : await fillPosts(admin, a, s, deadline, cache);
   if (!postsDone && posts.complete) a.archive_posts_at = new Date().toISOString();
   const empty = [...(a.archive_empty ?? [])], errors = new Set(posts.errors);
@@ -204,11 +211,11 @@ export async function archiveProgress(admin: SupabaseClient, creatorId: string):
   const a = accts[0], s = (await loadScopes(admin, creatorId)).get(creatorId);
   if (!a?.token || !CONNECTED.includes(a.status)) return { state: "no_link" };
   if (!s) return { state: "no_end" };
-  const rows = await dailyRows(admin, creatorId, s), empty = a.archive_empty ?? [], left = missingDays(s, rows, empty), have = await haveMonths(admin, creatorId);
+  const rows = await dailyRows(admin, creatorId, s), empty = a.archive_empty ?? [], left = missingDays(s, rows, empty);
   return {
     state: "ok", since: s.since, until: s.until, lastDay: s.lastDay, reached: left.length ? (left[0] < s.lastDay ? addDays(left[0], 1) : null) : s.since, have: rows.length, left: left.length, empty: empty.length,
     check: zeroRuns(rows as { date: string }[]), posts: !!a.archive_posts_at && (a.archive_since ?? "9") <= s.since,
-    monthsLeft: archiveMonths(s, prevMonth()).map((m) => m.month).filter((m) => !have.has(m)), done: !!a.archive_done, lastAt: a.archive_last_at ?? null,
+    monthsLeft: (await monthsTodo(admin, creatorId, s)).map((m) => m.month), done: !!a.archive_done, lastAt: a.archive_last_at ?? null,
   };
 }
 

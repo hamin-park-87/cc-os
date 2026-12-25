@@ -16,6 +16,7 @@ export const runtime = "nodejs";
 const isUuid = (s: unknown) => typeof s === "string" && /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(s);
 const isDay = (s: unknown): s is string => typeof s === "string" && /^\d{4}-\d{2}-\d{2}$/.test(s) && !Number.isNaN(Date.parse(s + "T00:00:00Z"));
 const fail = (error: string, status: number) => NextResponse.json({ error }, { status });
+const CLOSING = "creator_id, month, followers_start, followers_start_date, followers_end, followers_end_date, followers_change, followers_start_est, followers_end_est, posts, reach, views, accounts_engaged, save_rate, share_rate, top_posts, female_pct, female_date, needs_check, retro";
 
 export async function POST(req: NextRequest) {
   const auth = await requireActiveAdmin(req);
@@ -27,8 +28,9 @@ export async function POST(req: NextRequest) {
   try {
     const all = await loadRaw(admin, periodRange("all", today)), raws = ids.flatMap((id) => all.find((r) => r.id === id) ?? []);
     if (raws.length !== ids.length) return fail("CC와 기간을 확인해 주세요", 400);
+    const closed = (cols: string) => pages((x, y) => admin.from("creator_month_closings").select(cols).in("creator_id", ids).order("creator_id").order("month").range(x, y));
     const [cl, brands, cont, clients] = await Promise.all([
-      pages((x, y) => admin.from("creator_month_closings").select("creator_id, month, followers_start, followers_start_date, followers_end, followers_end_date, followers_change, followers_start_est, followers_end_est, posts, reach, views, accounts_engaged, save_rate, share_rate, top_posts, female_pct, female_date, needs_check, retro").in("creator_id", ids).order("creator_id").order("month").range(x, y)),
+      closed(`${CLOSING}, views_days, reach_days, follows, unfollows`).then((r) => (r.error ? closed(CLOSING) : r)), // insights_closing_v2.sql 실행 전이면 새 칸 없이
       pages((x, y) => admin.from("brands").select("id, name, aliases").order("id").range(x, y)),
       pages((x, y) => admin.from("contents").select("id, client").not("client", "is", null).order("id").range(x, y)),
       pages((x, y) => admin.from("clients").select("id, name").order("id").range(x, y)),

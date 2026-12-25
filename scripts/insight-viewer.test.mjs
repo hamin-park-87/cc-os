@@ -25,7 +25,7 @@ const ALLOWED = new Set(`creators id code name handle followers status dormant c
   sheets title description fileUrl doc body attachments url version savedAt savedBy error
   data rows period key start end days base prevStart prevEnd connected basis now prev posts reachMedian saveRate shareRate engRate skipRate followersAt followersFrom change changePct
   date follows unfollows pr month monthPrev monthKey nonFollowerPct engaged linkTaps brand thumb day elapsed own brands audience female unknown ages countries cities regions timeframe summary k pct median best avg stories postedAt insufficient profile_visits tap_forward tap_back tap_exit swipe_forward
-  est estHide stored check`.split(/\s+/));
+  est estHide stored check viewsDays reachDays`.split(/\s+/));
 
 let T, db, uploads;
 function reset(opts = {}) {

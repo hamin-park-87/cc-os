@@ -3,7 +3,7 @@ import { fetchProfile, igGet } from "@/lib/ingest/meta";
 import { listMedia, fetchMediaMetrics, fetchAccountMonth, fetchAccountDay, fetchDemographics, fetchEngaged, unsupportedMetrics, type MediaMetrics } from "./insights";
 import { upsertReelsToContents, parseAudience, parseTopBreakdown } from "./sync";
 import { recordSuccess, recordFailure, classifyError } from "./health";
-import { ARCHIVE_SINCE, addDays, elapsedDays, milestoneWindow, postedDay, scrubTokens } from "./rules";
+import { ARCHIVE_SINCE, addDays, elapsedDays, isSettled, milestoneWindow, monthEnd, postedDay, scrubTokens } from "./rules";
 
 // 인사이트 수집 (매일 04:00 자동 작업). 순서:
 //  ① PR 카드와 일반 투고로 두 번 저장된 게시물 합치기 (DB 함수)
@@ -11,7 +11,7 @@ import { ARCHIVE_SINCE, addDays, elapsedDays, milestoneWindow, postedDay, scrubT
 //     기간을 놓친 게시물(연결이 늦은 경우 등)은 D+7/D+30으로 부르지 않고 is_late 로 표시
 //  ③ 최근 14일 게시물 지표 (매일)
 //  ④ 계정 일별 지표: 최근 3일을 다시 받아 덮어씀 (인스타 데이터가 최대 48시간 늦음)
-//  ⑤ 지난달 계정 지표 + 팔로워 구성 + 반응한 사람 구성 (매월 1일)
+//  ⑤ 지난달 계정 지표 + 팔로워 구성 + 반응한 사람 구성 (매월 1일). 계정 지표는 숫자가 확정되는 3일 이후에 한 번 더 받아 덮어씀
 //  ⑥ 정기: 매월 1일·16일(일본 시간) — 최근 60일 게시물 지표
 //  ⑦ 과거분: 계약일 이후 아직 지표가 없는 게시물, 일별 지표 (남은 시간 동안)
 //  + 스크린샷 요청: 연결 안 된 CC의 전략 PR 게시물 D+7에 1회 (21일째 자동 종료)
@@ -253,14 +253,30 @@ export async function collectMilestones(admin: SupabaseClient, accts: Acct[], de
 }
 
 // ── ⑤ 계정 지표(지난달) + 팔로워 구성 + 반응한 사람 구성 (CC 1명) ──
+const MONTH_KEYS = ["reach", "reach_followers", "reach_non_followers", "views", "accounts_engaged", "total_interactions", "follows", "unfollows", "profile_links_taps"] as const;
+/** 월간 값 한 달을 받아 저장하고 받은 시각(metrics_captured_at)을 남김. 월 마감은 이 시각으로 확정된 값인지 판단함.
+ *  lastDay: 그 달 중간(계약 종료일)까지만. old: 다시 받을 때 이미 저장돼 있는 값 */
+export async function saveMonth(admin: SupabaseClient, a: Acct, month: string, o: { lastDay?: string; old?: Record<string, unknown>; extra?: Record<string, unknown> } = {}) {
+  const m = await fetchAccountMonth(a.token, a.ig_user_id ?? "", month, o.lastDay);
+  const row: Record<string, unknown> = { creator_id: a.creator_id, date: `${month}-01`, metrics_month: month, ...o.extra, account_raw: { ...m.raw, errors: m.errors.map(scrubTokens), ...(o.lastDay ? { until: o.lastDay } : {}) } };
+  const moved = !!o.old && (o.old.until ?? undefined) !== o.lastDay; // 덮는 기간이 달라졌으면 예전 값을 남기지 않음
+  for (const k of MONTH_KEYS) if (m[k] != null || moved) row[k] = m[k];
+  const lost = !!o.old && (["reach", "views", "accounts_engaged"] as const).some((k) => o.old![k] != null && m[k] == null); // 있던 값이 이번에 안 왔으면(일시 오류) 확정으로 보지 않음 → 다음 날 다시
+  const put = (r: Record<string, unknown>) => admin.from("creator_account_snapshots").upsert(r, { onConflict: "creator_id,date" });
+  let w = await put({ ...row, metrics_captured_at: lost ? null : new Date().toISOString() });
+  if (w.error) w = await put(row); // 새 칸이 없으면(insights_closing_v2.sql 실행 전) 값만
+  return { month, accountErrors: m.errors, ...(w.error ? { dbError: `월간 지표 저장: ${w.error.message}` } : {}) };
+}
+/** 숫자가 확정되기 전에 받은 지난달 월간 값 (CC → 저장된 값). 확정되는 날(3일) 전이거나 받은 시각 칸이 없으면(SQL 실행 전) 없음 */
+async function earlyMonths(admin: SupabaseClient, month: string): Promise<Map<string, Record<string, unknown>>> {
+  const end = monthEnd(month);
+  if (!isSettled(end, new Date().toISOString())) return new Map();
+  const { data } = await admin.from("creator_account_snapshots").select("creator_id, metrics_captured_at, reach, views, accounts_engaged, until:account_raw->>until").eq("metrics_month", month);
+  return new Map(((data ?? []) as Record<string, unknown>[]).filter((r) => !isSettled(end, r.metrics_captured_at)).map((r) => [String(r.creator_id), r]));
+}
 export async function collectMonthly(admin: SupabaseClient, a: Acct, month = prevMonth()) {
-  const m = await fetchAccountMonth(a.token, a.ig_user_id ?? "", month);
-  const row: Record<string, unknown> = { creator_id: a.creator_id, date: `${month}-01`, metrics_month: month, account_raw: { ...m.raw, errors: m.errors } };
-  for (const k of ["reach", "reach_followers", "reach_non_followers", "views", "accounts_engaged", "total_interactions", "follows", "unfollows", "profile_links_taps"] as const) {
-    if (m[k] != null) row[k] = m[k];
-  }
-  const w = await admin.from("creator_account_snapshots").upsert(row, { onConflict: "creator_id,date" });
-  if (w.error) return { month, dbError: `월간 지표 저장: ${w.error.message}` }; // 완료로 기록하지 않음 → 다음 날 다시
+  const m = await saveMonth(admin, a, month);
+  if (m.dbError) return m; // 완료로 기록하지 않음 → 다음 날 다시
 
   const d = await fetchDemographics(a.token, a.ig_user_id ?? "");
   const parsed = parseAudience(d.genderAge);
@@ -278,7 +294,7 @@ export async function collectMonthly(admin: SupabaseClient, a: Acct, month = pre
   await patchAcct(admin, a.creator_id, d.errors.length
     ? { audience_error: d.errors.join(" / ").slice(0, 500), audience_error_at: new Date().toISOString(), last_account_month: month }
     : { audience_error: null, audience_error_at: null, last_account_month: month });
-  return { month, accountErrors: m.errors, audienceErrors: d.errors, engaged: en.timeframe ?? en.errors };
+  return { ...m, audienceErrors: d.errors, engaged: en.timeframe ?? en.errors };
 }
 
 // ── ⑦ 과거분 채우기 (CC 1명): 계약일 이후 게시물 중 아직 도달(reach) 지표가 없는 것만 ──
@@ -398,7 +414,11 @@ export async function runDaily(admin: SupabaseClient, deadline: number) {
   });
   if (v4Ready) await step("daily", oldestFirst(live, "last_daily_at"), (a) => collectDaily(admin, a, deadline));
   const month = prevMonth();
-  if (dbReady) await step("monthly", live.filter((x) => x.last_account_month !== month), (a) => collectMonthly(admin, a, month));
+  if (dbReady) {
+    await step("monthly", live.filter((x) => x.last_account_month !== month), (a) => collectMonthly(admin, a, month));
+    const early = await earlyMonths(admin, month); // 월간 값만 한 번 더 (팔로워 구성은 다시 받지 않음)
+    await step("monthlyAgain", live.filter((x) => early.has(x.creator_id)), (a) => saveMonth(admin, a, month, { old: early.get(a.creator_id) }));
+  }
   // 정기 수집: 가장 최근 1일/16일 이후 아직 안 한 CC
   const periodStart = latestPeriodStart();
   await step("periodic", live.filter((a) => dbReady

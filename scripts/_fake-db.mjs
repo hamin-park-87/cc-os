@@ -14,7 +14,8 @@ export function fakeDb(tables, opts = {}) {
       const hit = () => rows.filter((r) => st.filters.every((f) => f(r)));
       calls.push({ t, op: st.op, val: st.val, cols: st.cols });
       if (st.op === "select") {
-        let out = hit().map((r) => ({ ...r }));
+        const alias = [...st.cols.matchAll(/(\w+):(\w+)->>(\w+)/g)]; // "until:account_raw->>until" 처럼 원본(jsonb) 안의 값 1개만 꺼내 읽기
+        let out = hit().map((r) => ({ ...r, ...Object.fromEntries(alias.map(([, name, col, key]) => [name, r[col]?.[key] ?? null])) }));
         for (const [k, asc] of [...st.order].reverse()) out.sort((a, b) => (a[k] < b[k] ? -1 : a[k] > b[k] ? 1 : 0) * (asc ? 1 : -1));
         out = st.range ? out.slice(st.range[0], st.range[1] + 1) : out.slice(0, st.lim ?? 1000);
         return { data: st.single ? out[0] ?? null : out, error: null };

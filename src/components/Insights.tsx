@@ -2,7 +2,8 @@
 // 크리에이터 인사이트 (운영진 + 인사이트 열람자, 요청서 ⑦-3·⑧). 숫자는 서버(/api/insights)가 계산해서 보냄 — 여기서는 보여 주기만 함.
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import type { Content, Creator } from "@/lib/types";
-import { accuracyRow, buildCreator, compareRow, type AccuracyRow, periodRange, type CompareRow, type Period, type CreatorInsight, type MonthView, type PeriodKey, type PostStats, type PostView, type SummaryItem } from "@/lib/insights/calc";
+import { monthEnd } from "@/lib/ig/rules";
+import { accuracyRow, buildCreator, compareRow, type AccuracyRow, periodRange, prevMonthOf, type CompareRow, type Period, type CreatorInsight, type MonthView, type PeriodKey, type PostStats, type PostView, type SummaryItem } from "@/lib/insights/calc";
 import { fmt, localDT, withCode } from "@/lib/format";
 import { isHiddenCreator } from "@/lib/creatorState";
 import { useViewerContents } from "@/lib/insightViewer/client";
@@ -24,6 +25,9 @@ const num = (n: number | null | undefined) => (n == null ? null : fmt(n));
 const pc = (n: number | null | undefined) => (n == null ? null : `${n}%`);
 const sec = (n: number | null | undefined) => (n == null ? null : `${n}${T("초")}`);
 const SKIP_HELP = "첫 3초 안에 넘긴 비율. 낮을수록 좋음";
+/** 월간 값이 그 달 전체가 아닐 때 며칠치인지 (인스타의 월간 값은 30일까지만 나와서 31일인 달은 1~30일) */
+const partOf = (month: string, days: number | null) => (days != null && days < +monthEnd(month).slice(8, 10) ? `1~${days}${T("일 기준")}` : null);
+const jstDay = () => new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10);
 
 const Est = () => <span className="ins-est" title={T("실제 기록이 아니라 팔로우·언팔로우 수로 거꾸로 계산한 값")}>{T("추정")}</span>;
 const HIDE: Record<string, string> = { few: "실제 기록과 비교할 날이 부족해 추정을 보여 주지 않아요.", error: "추정이 실제 기록과 2% 넘게 달라 보여 주지 않아요.", swapped: "팔로우·언팔로우 값이 뒤바뀐 것으로 보여 추정을 보여 주지 않아요." };
@@ -36,11 +40,11 @@ function useInsight(q: { view: "creator" | "compare" | "accuracy"; period: Perio
   const load = useCallback(async (): Promise<Reply> => {
     if (!supabaseConfigured()) {
       const { sampleRaw } = await import("@/lib/insights/sample");
-      const today = new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10), raws = sampleRaw(creators, today);
+      const today = jstDay(), raws = sampleRaw(creators, today);
       if (q.view === "accuracy") return { accuracy: raws.map(accuracyRow) };
       if (q.view === "compare") return { period: periodRange(q.period, today), rows: raws.map((r) => compareRow(r, q.period, today)) };
       const raw = raws.find((r) => r.id === q.id);
-      return raw ? { data: buildCreator(raw, q.period, today) } : {};
+      return raw ? { data: buildCreator(raw, q.period, today, true) } : {};
     }
     const { data: { session } } = await getSupabase().auth.getSession();
     if (!session) throw new Error(T("관리자 로그인이 필요합니다 (비밀번호로 로그인 후)"));
@@ -156,7 +160,7 @@ function FollowerCard({ d }: { d: CreatorInsight }) {
       {cur && <span className="chart-tip ins-tip" style={{ left: `${Math.min(80, Math.max(20, ((hi! + 0.5) / d.days.length) * 100))}%` }}>
         {md(cur.date)} <b className="num">{cur.change == null ? T(cur.check ? "확인 필요" : "기록 없음") : `${sign(cur.change)}${T("명")}`}</b>
         {cur.follows != null && <> · {T("팔로우")} <b className="num">{fmt(cur.follows)}</b></>}{cur.unfollows != null && <> · {T("언팔로우")} <b className="num">{fmt(cur.unfollows)}</b></>}
-        {cur.posts.map((p, i) => <span key={i} className="ins-tip-post">{p.pr ? "PR" : T("일반")} · {p.title.slice(0, 24)}</span>)}</span>}
+        {cur.posts.map((p, i) => <span key={i} className="ins-tip-post">{p.pr ? "PR" : T("일반")}{p.noCard && ` · ${T("카드 없음")}`} · {p.title.slice(0, 24)}</span>)}</span>}
       {d.days.map((x, i) => (<div key={x.date} className={`ins-col ${hi === i ? "on" : ""}`} onPointerEnter={() => setHi(i)} onPointerDown={() => setHi(i)}>
         <div style={{ height: H, position: "relative" }}>
           <i className="ins-zero" style={{ top: zero }} />
@@ -199,9 +203,10 @@ export function AutoSummary({ creator }: { creator: Creator }) {
 function MonthCard({ d }: { d: CreatorInsight }) {
   const m = d.month, b = d.monthPrev;
   const items: [string, keyof MonthView, (n: number) => string][] = [["도달", "reach", fmt], ["비팔로워 비중", "nonFollowerPct", (n) => `${n}%`], ["조회수", "views", fmt], ["반응한 계정 수", "engaged", fmt], ["프로필 링크 클릭", "linkTaps", fmt]];
+  const part = (x: MonthView | null, k: keyof MonthView) => (x?.[k] == null ? null : partOf(x.month, k === "views" ? x.viewsDays : x.reachDays));
   return (<div className="card pad ins-sec"><div className="sec-h" style={{ margin: "0 0 12px" }}><h2>{T("계정 성과 (월간)")}</h2><span className="hint num">{d.monthKey}</span></div>
     {!d.connected ? <NeedConnect /> : !m ? <div className="note">{T("지난달 계정 성과가 아직 없어요. 매월 1일에 받습니다.")}</div>
-      : <div className="ins-month">{items.map(([l, k, f]) => { const v = m[k] as number | null, o = (b?.[k] ?? null) as number | null; return <div key={k}><div className="lab">{T(l)}</div><div className="v num"><Val v={v == null ? null : f(v)} /></div><div className="ins-sub">{T("전월")} {o == null ? "—" : f(o)}</div></div>; })}</div>}
+      : <div className="ins-month">{items.map(([l, k, f]) => { const v = m[k] as number | null, o = (b?.[k] ?? null) as number | null, days = part(m, k), was = part(b, k); return <div key={k}><div className="lab">{T(l)}</div><div className="v num"><Val v={v == null ? null : f(v)} />{days && <small>{days}</small>}</div><div className="ins-sub">{T("전월")} {o == null ? "—" : f(o)}{was && ` (${was})`}</div></div>; })}</div>}
   </div>);
 }
 
@@ -211,7 +216,7 @@ function Ranking({ d, hint }: { d: CreatorInsight; hint: string }) {
   const [more, setMore] = useState(false);
   const sorted = !d.connected ? [...d.posts].sort((a, b) => (b.likes ?? -1) - (a.likes ?? -1)) : [...d.posts].sort((a, b) => (a[by] == null ? 1 : 0) - (b[by] == null ? 1 : 0) || (by === "skipRate" ? 1 : -1) * ((a[by] ?? 0) - (b[by] ?? 0)));
   const rows = more ? sorted : sorted.slice(0, 10), on = d.connected;
-  const name = (p: PostView) => <>{p.pr && <span className="chip p-acc" style={{ marginRight: 6 }}>PR{p.brand ? ` · ${p.brand}` : ""}</span>}{p.permalink ? <a href={p.permalink} target="_blank" rel="noreferrer">{p.title}</a> : p.title}</>;
+  const name = (p: PostView) => <>{p.pr && <span className="chip p-acc" style={{ marginRight: 6 }}>PR{p.noCard ? ` · ${T("카드 없음")}` : p.brand ? ` · ${p.brand}` : ""}</span>}{p.permalink ? <a href={p.permalink} target="_blank" rel="noreferrer">{p.title}</a> : p.title}</>;
   const when = (p: PostView) => <span className="num">{md(p.day)}{p.elapsed != null && <span className="ins-none"> · {p.elapsed}{T("일 경과")}</span>}</span>;
   // 연결이 끊긴 CC는 공개 데이터(좋아요·댓글)로만
   const cells = (p: PostView): [string, string | null][] => !on ? [["좋아요", num(p.likes)], ["댓글", num(p.comments)]] : [["도달", num(p.reach)], ["저장률", pc(p.saveRate)], ["공유율", pc(p.shareRate)], ["참여율(도달)", pc(p.engRate)], ["시청 시간", sec(p.watch)], ["스킵률", pc(p.skipRate)]];
@@ -228,12 +233,12 @@ function Ranking({ d, hint }: { d: CreatorInsight; hint: string }) {
 }
 
 function PrCompare({ d, hint }: { d: CreatorInsight; hint: string }) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(false), named = d.brands.filter((b) => !b.noCard && b.brand !== "—").length; // 이름을 아는 브랜드 수
   const row = (k: string, label: React.ReactNode, s: PostStats, sub = false) => <tr key={k} className={sub ? "ins-subrow" : ""}><td>{label}</td><td className="num r">{s.posts}{T("건")}</td><td className="num r"><Val v={num(s.reachMedian)} on={d.connected} /></td><td className="num r"><Val v={pc(s.saveRate)} on={d.connected} /></td><td className="num r"><Val v={sec(s.watch)} on={d.connected} /></td></tr>;
   return (<div className="card pad ins-sec"><div className="sec-h" style={{ margin: "0 0 12px" }}><h2>{T("PR·일반 비교")}</h2><span className="hint">{hint}</span></div>
     <div className="ins-scroll"><table className="ins-table ins-narrow"><thead><tr><th>{T("구분")}</th><th className="r">{T("투고 수")}</th><th className="r">{T("도달 중앙값")}</th><th className="r">{T("저장률")}</th><th className="r">{T("평균 시청 시간")}</th></tr></thead><tbody>
-      {row("pr", d.brands.length ? <button type="button" className="ins-link" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? "▾" : "▸"} PR ({T("브랜드")} {d.brands.length})</button> : "PR", d.pr)}
-      {open && d.brands.map((b) => row("b-" + b.brand, b.brand, b, true))}
+      {row("pr", d.brands.length ? <button type="button" className="ins-link" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? "▾" : "▸"} PR{named > 0 && <> ({T("브랜드")} {named})</>}</button> : "PR", d.pr)}
+      {open && d.brands.map((b) => row(`b-${b.noCard ? "x" : ""}-${b.brand}`, b.noCard ? T("카드 없음") : b.brand, b, true))}
       {row("own", T("일반"), d.own)}
     </tbody></table></div></div>);
 }
@@ -269,7 +274,7 @@ function Compare({ creators, ids, period, onPick }: { creators: Creator[]; ids: 
   const [sort, setSort] = useState<{ k: SortKey; asc: boolean }>({ k: "name", asc: true });
   if (err) return <div className="note">{T("불러오지 못했어요")}: {err}</div>;
   if (!r?.rows) return <div className="note">{T("불러오는 중…")}</div>;
-  const order = new Map(creators.map((c, i) => [c.id, i]));
+  const order = new Map(creators.map((c, i) => [c.id, i])), lastMonth = prevMonthOf(jstDay().slice(0, 7)), part = partOf(lastMonth, 30);
   const val = (x: CompareRow) => (sort.k === "name" ? order.get(x.id) ?? 0 : x[sort.k]);
   const rows = r.rows.filter((x) => ids.has(x.id)).map((x) => (x.stored ? { ...x, connected: true } : x)).sort((a, b) => {
     const x = val(a), y = val(b);
@@ -296,7 +301,7 @@ function Compare({ creators, ids, period, onPick }: { creators: Creator[]; ids: 
     <div className="tablewrap ins-pc"><table className="ins-table ins-compare"><thead><tr>{COLS.map(([k, l, help]) => <th key={k} className={k === "name" ? "" : "r"} title={help && T(help)} aria-sort={sort.k === k ? (sort.asc ? "ascending" : "descending") : "none"}><button type="button" onClick={() => pick(k)}>{T(l)}{sort.k === k ? (sort.asc ? " ▲" : " ▼") : ""}</button></th>)}</tr></thead>
       <tbody>{rows.map((x) => <tr key={x.id} tabIndex={0} className="ins-row" onClick={() => onPick(x.id)} onKeyDown={(e) => { if (e.key === "Enter") onPick(x.id); }}>{COLS.map(([k]) => <td key={k} className={k === "name" ? "" : "num r"}>{cell(x, k)}</td>)}</tr>)}</tbody></table></div>
     <div className="ins-cards">{rows.map((x) => <button key={x.id} type="button" className="ins-card" onClick={() => onPick(x.id)}><div className="h">{cell(x, "name")}</div><dl>{COLS.slice(1).map(([k, l]) => <div key={k}><dt>{T(l)}</dt><dd className="num">{cell(x, k)}</dd></div>)}</dl></button>)}</div>
-    <div className="ins-foot">{T("스킵률")}: {T(SKIP_HELP)} · {T("여성 비율")}: {T("성별이 확인된 팔로워 기준")}</div>
+    <div className="ins-foot">{T("스킵률")}: {T(SKIP_HELP)} · {T("여성 비율")}: {T("성별이 확인된 팔로워 기준")}{part && <> · {T("비팔로워 비중 (지난달)")}: {part}</>}</div>
     {period === "all" && !viewer && <AccuracyCard creators={creators} ids={ids} />}
   </>);
 }

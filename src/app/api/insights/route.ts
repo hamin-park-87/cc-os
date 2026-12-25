@@ -22,7 +22,7 @@ export async function GET(req: NextRequest) {
     if (q.get("view") === "accuracy") return NextResponse.json({ accuracy: (await loadRaw(auth.admin, periodRange("all", today))).map(accuracyRow) });
     if (q.get("view") === "compare") return NextResponse.json({ period, rows: (await loadRaw(auth.admin, period)).map((r) => compareRow(r, key, today)) });
     const [raw] = await loadRaw(auth.admin, period, id!, auth.isAdmin);
-    return raw ? NextResponse.json({ data: buildCreator(raw, key, today) }) : NextResponse.json({ error: "not found" }, { status: 404 });
+    return raw ? NextResponse.json({ data: buildCreator(raw, key, today, auth.isAdmin) }) : NextResponse.json({ error: "not found" }, { status: 404 });
   } catch (e) {
     console.error("[인사이트]", (e as Error).message);
     return NextResponse.json({ error: "인사이트를 불러오지 못했습니다" }, { status: 500 });

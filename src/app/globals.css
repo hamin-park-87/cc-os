@@ -668,7 +668,7 @@
   .ins-tip{white-space:normal; width:max-content; max-width:260px} .ins-tip-post{display:block}
   .ins-more{margin-top:12px; font-size:12.5px} .ins-more summary{cursor:pointer; color:var(--muted)}
   .ins-scroll{overflow-x:auto} .ins-more table{min-width:0; margin-top:8px} .ins-more th,.ins-more td{padding:6px 8px; font-size:12px}
-  .ins-month{display:grid; grid-template-columns:repeat(5,1fr); gap:12px} .ins-month .lab{font-size:12px; color:var(--muted)} .ins-month .v{font-size:20px; margin-top:4px}
+  .ins-month{display:grid; grid-template-columns:repeat(5,1fr); gap:12px} .ins-month .lab{font-size:12px; color:var(--muted)} .ins-month .v{font-size:20px; margin-top:4px} .ins-month .v small{margin-left:6px; font-size:11px; font-family:var(--body); letter-spacing:0; color:var(--muted); white-space:nowrap}
   .ins-table th,.ins-table td{padding:9px 8px} .ins-table th{font-size:12px; text-transform:none; letter-spacing:0; white-space:normal; word-break:keep-all; vertical-align:bottom}
   .ins-table .r{text-align:right} .ins-narrow{min-width:0}
   .ins-title{white-space:normal; overflow-wrap:anywhere; min-width:180px; line-height:1.5}
